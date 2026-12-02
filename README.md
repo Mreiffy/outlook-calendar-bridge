@@ -2,7 +2,7 @@
 
 See your Microsoft 365 work or school calendar in Apple Calendar on your Mac. The bridge adds a calendar called **Outlook (On My Mac)** and keeps it up to date while the app is running.
 
-**[Download for Mac (.dmg)](https://github.com/Mreiffy/outlook-calendar-bridge/releases/download/v0.3.1/Outlook-Calendar-Bridge.dmg)** · macOS 14 or later · Apple silicon and Intel
+**[Download for Mac (.dmg)](https://github.com/Mreiffy/outlook-calendar-bridge/releases/download/v0.4.0/Outlook-Calendar-Bridge.dmg)** · macOS 14 or later · Apple silicon and Intel
 
 ## Connect your calendar
 
@@ -13,6 +13,10 @@ See your Microsoft 365 work or school calendar in Apple Calendar on your Mac. Th
 The calendar icon in the Mac menu bar shows the last successful sync. Use **Sync Now** there for an immediate refresh. The bridge checks every five minutes while running and keeps working when you close its window. If the bridge shows **Open at Login**, click it to enable background sync after restarting your Mac.
 
 ## If your calendar is empty
+
+Choose **Test My Connection** in the app or its menu-bar icon. It checks Microsoft sign-in, Apple Calendar permission and the events that reached your Mac. In view-only mode it compares the current Outlook download with the local calendar and tells you when Outlook returned zero events.
+
+With two-way sync enabled, the test briefly creates one five-minute appointment two days in the past. It marks it free, turns off the Outlook reminder and adds no guests. It edits the appointment in each calendar, reads the changes back from the other calendar and checks that both copies are gone. If a connection drops, the bridge remembers the appointment and retries cleanup on the next sync. If someone adds a guest, the bridge asks you to review the appointment.
 
 - **Apple Calendar access was denied.** In the bridge, click **Open Calendar Privacy Settings**, allow full Calendar access for Outlook Calendar Bridge, then click **Enable Calendar Sync** or **Sync Now**.
 - **The bridge asks for an On My Mac calendar.** Open Apple Calendar and choose **File → New Calendar → On My Mac**. Return to the bridge and click **Enable Calendar Sync**.
@@ -51,7 +55,11 @@ BRIDGE_ARCH=universal2 BUILD_PYTHON="$PWD/.venv/bin/python" ./macos/build.sh
 python3 -m unittest -v
 ```
 
-The build creates an app and disk image in `dist/` and checks that the bundled runtime supports the minimum macOS version. For Developer ID distribution, set `DEVELOPER_ID` to your signing identity and submit and staple the resulting disk image using Apple’s notary service. [Apple’s distribution guide](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)
+The build creates an app and disk image in `dist/` and checks that the bundled runtime supports the minimum macOS version.
+
+A fresh launch with the `--test-connection` argument opens the same check available in the menu bar. Its local result records the completion time and a status for each step. The result contains no calendar contents.
+
+To distribute an Apple-notarized build, install a **Developer ID Application** certificate and its private key in your signing Mac’s keychain. Apple displays the certificate holder’s name to users. Store your Apple notary credentials in a local `notarytool` keychain profile. Set `DEVELOPER_ID` to the signing identity and `NOTARY_PROFILE` to that profile name when running the build command above. The build submits the app and disk image to Apple, staples the accepted tickets, and checks both with Gatekeeper. [Apple’s Developer ID guide](https://developer.apple.com/support/developer-id/) · [Apple’s notarization guide](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
 
 The bridge is MIT-licensed. The installer includes the runtime notices. The time zone mapping comes from Unicode CLDR 48. [MIT license](LICENSE) · [Runtime notices](macos/THIRD-PARTY-NOTICES.txt) · [Unicode license](UNICODE-LICENSE.txt)
 

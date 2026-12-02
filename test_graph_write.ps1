@@ -1,7 +1,8 @@
 param([Parameter(Mandatory)][string] $ModulePath)
 
 $ErrorActionPreference = 'Stop'
-$fixture = @{ Calls = [System.Collections.Generic.List[string]]::new(); Version = 'W/"v1"'; Organizer = $true }
+$fixture = @{ Calls = [System.Collections.Generic.List[string]]::new(); Version = 'W/"v1"'; Organizer = $true
+              Token = [guid]::NewGuid().ToString(); Guests = @() }
 
 function Connect-MgGraph {
     param($TenantId, $LoginHint, $Scopes, $ContextScope, [switch]$NoWelcome)
@@ -23,7 +24,8 @@ function Invoke-MgGraphRequest {
             throw 'Unexpected target calendar.'
         }
         return [pscustomobject]@{ '@odata.etag' = $fixture.Version; isCancelled = $false;
-            sensitivity = 'normal'; isOrganizer = $fixture.Organizer; type = 'singleInstance'; attendees = @() }
+            sensitivity = 'normal'; isOrganizer = $fixture.Organizer; type = 'singleInstance'; attendees = $fixture.Guests
+            id = 'id'; transactionId = $fixture.Token }
     }
     if ($Uri -notlike 'https://graph.microsoft.com/v1.0/me/calendar/events*' -or $Headers.Prefer -notmatch 'ImmutableId') {
         throw 'Unexpected write target.'
@@ -69,7 +71,22 @@ try {
     Test-Operation ($base + @{ op='patch'; body=@{subject='Not my meeting'} }) $false
     Test-Operation ($base + @{ op='accept' }) $true
     if ($fixture.Calls.Count -ne 4) { throw 'An unexpected mutation was attempted.' }
-    Write-Output 'Verified appointment creation, edit, deletion, RSVP, and stale-version and organizer checks.'
+    $fixture.Organizer = $true
+    $probe = $base + @{probe=$fixture.Token}
+    Test-Operation ($probe + @{op='inspect'}) $true
+    $actual = (Get-Content -Raw $outfile | ConvertFrom-Json)[0]
+    if ($actual.event.transactionId -ne $fixture.Token) { throw 'The probe could not verify its remote identity.' }
+    Test-Operation @{op='create'; key=$fixture.Token; probe=$fixture.Token;
+        body=@{subject='Test'; transactionId=$fixture.Token; showAs='free'; isReminderOn=$false}} $true
+    Test-Operation ($probe + @{op='patch'; body=@{location=@{displayName='Checked in Outlook'}}}) $true
+    $fixture.Guests = @(@{ emailAddress=@{ name='Sample guest' } })
+    Test-Operation ($probe + @{op='inspect'}) $false
+    Test-Operation ($probe + @{op='delete'}) $false
+    $fixture.Guests = @()
+    $fixture.Token = [guid]::NewGuid().ToString()
+    Test-Operation ($probe + @{op='delete'}) $false
+    if ($fixture.Calls.Count -ne 6) { throw 'A protected test appointment was changed.' }
+    Write-Output 'Verified appointment writes, RSVPs, test ownership, guest protection and stale-version checks.'
 } finally {
     Remove-Item -LiteralPath $infile,$outfile
 }

@@ -8,6 +8,7 @@ private struct BridgeSnapshot: Decodable {
     let error: String?
     let accountKey: String?
     let twoWay: Bool?
+    let probe: ConnectionProbe?
 }
 
 private enum BridgeProcessError: LocalizedError {
@@ -112,6 +113,10 @@ private struct BridgeProcess {
         if operation == "install" {
             return "The Microsoft sign-in components could not be installed. Check your internet connection and try again."
         }
+        if operation == "connection-test" {
+            if message.contains("gained guests") { return "The temporary appointment changed or gained guests. Check it in Outlook." }
+            return "Microsoft could not confirm the test change. Check your connection and calendar write approval, then run the test again."
+        }
         if operation == "retire-subscription" {
             return "The local calendar is synced. The earlier subscription service could not be stopped. Refresh again to retry."
         }
@@ -156,6 +161,15 @@ private final class BridgeModel: ObservableObject {
     @Published private(set) var loginEnabled = SMAppService.mainApp.status == .enabled
     @Published private(set) var calendarHelp: CalendarHelp?
     @Published private(set) var requestedApproval: Approval?
+    @Published private(set) var checks: [ConnectionStep: CheckResult] = [:]
+    @Published private(set) var pendingProbe: ConnectionProbe?
+    @Published private(set) var lastTestDate = UserDefaults.standard.dictionary(forKey: "lastConnectionTest")?["date"] as? Date
+    private var launchTestWindow = ProcessInfo.processInfo.arguments.contains("--test-connection")
+
+    func takeLaunchTestWindow() -> Bool {
+        defer { launchTestWindow = false }
+        return launchTestWindow
+    }
 
     var statusTitle: String {
         if error != nil { return "Sync needs attention" }
@@ -176,6 +190,10 @@ private final class BridgeModel: ObservableObject {
                 do { try await Task.sleep(for: .seconds(300)) } catch { return }
                 if let self, self.calendar != nil, !self.waitingForSignIn { await self.refresh() }
             }
+        }
+        if ProcessInfo.processInfo.arguments.contains("--test-connection") {
+            await testConnection()
+            return
         }
         do {
             try await loadAccount()
@@ -289,6 +307,7 @@ private final class BridgeModel: ObservableObject {
     private func loadAccount() async throws {
         let json = try await process.output(["status"])
         let state = try JSONDecoder().decode(BridgeSnapshot.self, from: Data(json.utf8))
+        pendingProbe = state.probe
         if let account = state.account {
             email = account
             accountKey = state.accountKey ?? ""
@@ -300,6 +319,7 @@ private final class BridgeModel: ObservableObject {
     }
 
     private func syncCalendar(_ decision: SyncDecision? = nil) async throws {
+        if let probe = pendingProbe { try? await cleanProbe(probe) }
         if twoWay {
             notice = "Syncing Apple Calendar and Outlook…"
             let capture = try mirror.capture(account: accountKey, decision: decision)
@@ -360,11 +380,111 @@ private final class BridgeModel: ObservableObject {
         }
         loginEnabled = service.status == .enabled
     }
+
+    private func cleanProbe(_ probe: ConnectionProbe) async throws {
+        var localError: Error?
+        do { try mirror.removeProbe(probe) } catch { localError = error }
+        _ = try await process.output(probe.arguments("remove"))
+        if let localError { throw localError }
+        _ = try await process.output(probe.arguments("finish"))
+        pendingProbe = nil
+    }
+
+    func testConnection() async {
+        guard notice == nil else { return }
+        notice = "Testing your calendar connection…"
+        checks = [:]
+        defer {
+            notice = nil
+            for step in ConnectionStep.allCases where checks[step] == nil {
+                checks[step] = CheckResult(.skipped, "Complete the checks above to run this step.")
+            }
+            let completed = Date()
+            let states = Dictionary(uniqueKeysWithValues: checks.map { ($0.key.rawValue, $0.value.state.rawValue) })
+            UserDefaults.standard.set(["date": completed, "checks": states], forKey: "lastConnectionTest")
+            lastTestDate = completed
+        }
+        let access = mirror.hasAccess
+        checks[.calendar] = access ? .init(.passed, "Full Calendar access is on.")
+            : .init(.action, "Allow full Calendar access for the bridge, then run the test again.")
+        checks[.microsoft] = .init(.running, "Reading your primary calendar from Microsoft…")
+        do {
+            try await loadAccount()
+            calendar = mirror.summary
+            guard connected else { throw ConnectionCheckError("Open setup and choose Connect Outlook to sign in.") }
+            _ = try await process.output(["refresh"])
+            checks[.microsoft] = .init(.passed, "Microsoft confirmed access to your primary calendar.")
+        } catch {
+            checks[.microsoft] = .init(.action, error.localizedDescription)
+            if pendingProbe != nil { checks[.cleanup] = .init(.action, "Cleanup is pending. Reconnect and run the test again.") }
+            return
+        }
+        if let previous = pendingProbe {
+            checks[.cleanup] = .init(.running, "Cleaning up the previous test…")
+            do { try await cleanProbe(previous) } catch {
+                checks[.cleanup] = .init(.action, "Previous cleanup is pending. " + error.localizedDescription)
+                return
+            }
+        }
+        guard access else { return }
+        if !twoWay {
+            checks[.outgoing] = .init(.skipped, "View-only mode. Enable Two-Way Sync to test writes.")
+            checks[.cleanup] = .init(.skipped, "View-only testing uses your existing calendar copy.")
+            do {
+                checks[.incoming] = .init(.running, "Comparing the Outlook download with Apple Calendar…")
+                try await applyCalendar()
+                let count = try mirror.verifyReadOnlyCopy()
+                checks[.incoming] = count == 0
+                    ? .init(.skipped, "Outlook returned no events in the sync window. There was nothing to compare.")
+                    : .init(.passed, "\(count) Outlook events matched the copy in Apple Calendar.")
+            } catch { checks[.incoming] = .init(.action, error.localizedDescription) }
+            return
+        }
+        await testBothDirections()
+    }
+
+    private func testBothDirections() async {
+        var step = ConnectionStep.incoming
+        do {
+            let calendarID = try mirror.linkedCalendar().calendarIdentifier
+            let token = UUID().uuidString.lowercased()
+            checks[step] = .init(.running, "Checking a temporary appointment with no guests…")
+            let initial = try await process.output(["connection-test", "start", "--token", token, "--calendar", calendarID])
+            let start = try JSONDecoder().decode(ProbeReply.self, from: Data(initial.utf8))
+            pendingProbe = start.probe
+            _ = try mirror.applyProbe(start, creating: true)
+            checks[step] = .init(.passed, "The appointment created in Outlook appeared in Apple Calendar.")
+            step = .outgoing
+            checks[step] = .init(.running, "Editing the Apple Calendar copy and reading the change back from Microsoft…")
+            let edit = try mirror.editProbe(start.probe)
+            let id = ["--local-id", edit.id]
+            _ = try await process.output(start.probe.arguments("push") + id + ["--location", edit.location])
+            checks[step] = .init(.passed, "Microsoft returned the edit saved in Apple Calendar.")
+            step = .incoming
+            checks[step] = .init(.running, "Editing in Outlook and checking Apple Calendar…")
+            let returned = try await process.output(start.probe.arguments("return") + id)
+            let reply = try JSONDecoder().decode(ProbeReply.self, from: Data(returned.utf8))
+            _ = try mirror.applyProbe(reply, creating: false)
+            checks[step] = .init(.passed, "Apple Calendar returned the edit saved in Outlook.")
+        } catch { checks[step] = .init(.action, error.localizedDescription) }
+        checks[.cleanup] = .init(.running, "Checking both calendars for the temporary appointment…")
+        do {
+            // A POST that lost its response can still have created a real appointment.
+            try await loadAccount()
+            if let probe = pendingProbe {
+                try await cleanProbe(probe)
+                checks[.cleanup] = .init(.passed, "The temporary appointment is gone from both calendars.")
+            } else { checks[.cleanup] = .init(.skipped, "No temporary appointment was created.") }
+        } catch {
+            checks[.cleanup] = .init(.action, "Cleanup is pending and will retry on sync. " + error.localizedDescription)
+        }
+    }
 }
 
 private struct SetupView: View {
     @ObservedObject var model: BridgeModel
     @State private var showMeetings = false
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -464,11 +584,88 @@ private struct SetupView: View {
             } else if model.calendar != nil && !model.twoWay {
                 ApprovalHelp(approval: .edit)
             }
+            ConnectionTestButton(model: model)
+            if model.twoWay {
+                Text("Testing briefly creates a free appointment with no guests, checks edits in both directions, then removes it.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            if model.pendingProbe != nil && model.notice == nil {
+                Text("A temporary test appointment is awaiting cleanup. Sync Now or Test My Connection will retry.")
+                    .font(.callout)
+            }
         }
         .padding(24)
         .frame(width: 510)
         .fixedSize(horizontal: true, vertical: true)
         .sheet(isPresented: $showMeetings) { MeetingView(model: model) }
+        .onAppear {
+            if model.takeLaunchTestWindow() { openWindow(id: "connection-test") }
+        }
+    }
+}
+
+private struct ConnectionTestButton: View {
+    @ObservedObject var model: BridgeModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("Test My Connection") {
+            openWindow(id: "connection-test")
+            NSApp.activate(ignoringOtherApps: true)
+            Task { await model.testConnection() }
+        }
+        .disabled(model.notice != nil)
+    }
+}
+
+private struct ConnectionTestView: View {
+    @ObservedObject var model: BridgeModel
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismiss) private var dismiss
+
+    private func symbol(_ state: CheckResult.State) -> (String, Color) {
+        switch state {
+        case .passed: return ("checkmark.circle.fill", .green)
+        case .action: return ("exclamationmark.circle.fill", .orange)
+        case .skipped: return ("minus.circle", .secondary)
+        default: return ("circle", .secondary)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            Text("Test My Connection").font(.title2.bold())
+            if let date = model.lastTestDate, model.notice == nil {
+                Text("Last tested \(date.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            ForEach(ConnectionStep.allCases) { step in
+                let result = model.checks[step] ?? CheckResult(.waiting, "Waiting")
+                let (icon, color) = symbol(result.state)
+                HStack(alignment: .top, spacing: 10) {
+                    Group {
+                        if result.state == .running { ProgressView().controlSize(.small) }
+                        else { Image(systemName: icon).foregroundStyle(color) }
+                    }.frame(width: 18)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(step.rawValue).font(.headline)
+                        Text(result.message).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            HStack {
+                if model.checks[.calendar]?.state == .action {
+                    Button("Calendar Privacy Settings") { model.openCalendarPrivacy() }
+                }
+                if model.checks.values.contains(where: { $0.state == .action }) {
+                    Button("Open Setup") { openWindow(id: "setup"); dismiss() }
+                }
+                Spacer()
+                Button("Run Again") { Task { await model.testConnection() } }.disabled(model.notice != nil)
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(22).frame(width: 505).fixedSize(horizontal: true, vertical: true)
     }
 }
 
@@ -505,6 +702,7 @@ private struct BridgeMenu: View {
         Divider()
         Button("Sync Now") { Task { await model.refresh() } }
             .disabled(model.calendar == nil || model.notice != nil)
+        ConnectionTestButton(model: model)
         Button("Open Apple Calendar") { model.openCalendar() }
         Button("Open Outlook Calendar Bridge…") {
             openWindow(id: "setup")
@@ -638,6 +836,10 @@ struct OutlookCalendarBridgeApp: App {
     var body: some Scene {
         Window("Outlook Calendar Bridge", id: "setup") {
             SetupView(model: delegate.model)
+        }
+        .windowResizability(.contentSize)
+        Window("Test My Connection", id: "connection-test") {
+            ConnectionTestView(model: delegate.model)
         }
         .windowResizability(.contentSize)
         MenuBarExtra("Outlook Calendar Bridge", systemImage: "calendar.badge.clock") {

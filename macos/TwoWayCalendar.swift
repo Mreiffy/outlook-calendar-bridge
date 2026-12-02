@@ -115,7 +115,7 @@ struct CalendarSyncResult {
     let message: String?
 }
 
-private struct CalendarDates {
+struct CalendarDates {
     let day: DateFormatter
     let utc: DateFormatter
 
@@ -176,7 +176,7 @@ extension CalendarMirror {
         return data
     }
 
-    private func linkedCalendar() throws -> EKCalendar {
+    func linkedCalendar() throws -> EKCalendar {
         guard hasAccess else { throw CalendarMirrorError.accessRequired }
         if let binding {
             guard let calendar = store.calendar(withIdentifier: binding.calendarID),
@@ -195,10 +195,13 @@ extension CalendarMirror {
                            tracking: Set<String>) -> ([String: EKEvent], Set<String>) {
         let predicate = store.predicateForEvents(withStart: start, end: end, calendars: [calendar])
         var events = [String: EKEvent]()
-        for event in store.events(matching: predicate) { events[event.calendarItemIdentifier] = event }
+        let testID = ConnectionProbe.localReceipt?["id"]
+        for event in store.events(matching: predicate) where !ConnectionProbe.isTestEvent(event, knownID: testID) {
+            events[event.calendarItemIdentifier] = event
+        }
         var elsewhere = Set<String>()
         for id in tracking where events[id] == nil {
-            if let event = store.calendarItem(withIdentifier: id) as? EKEvent {
+            if let event = store.calendarItem(withIdentifier: id) as? EKEvent, !ConnectionProbe.isTestEvent(event, knownID: testID) {
                 if event.calendar.calendarIdentifier == calendar.calendarIdentifier {
                     events[id] = event
                 } else {

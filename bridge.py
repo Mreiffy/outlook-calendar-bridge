@@ -11,6 +11,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
+from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import two_way
@@ -184,7 +186,7 @@ def update_snapshot(settings, interactive=False):
         start = (now - timedelta(days=30)).isoformat(timespec="seconds")
         end = (now + timedelta(days=365)).isoformat(timespec="seconds")
         try:
-            events = normalize_events(graph_events(settings, interactive, start, end), bool(settings.get("two_way")))
+            events = visible_events(settings, interactive, start, end)
             fetched_at = timestamp()
             write_json(SNAPSHOT, {"windowStart": start, "windowEnd": end,
                                   "fetchedAt": fetched_at, "events": events})
@@ -198,6 +200,167 @@ def update_snapshot(settings, interactive=False):
 
 def account_key(settings):
     return hashlib.sha256(settings["account"].casefold().encode()).hexdigest()
+
+
+def pending_test(settings):
+    path = STATE / "connection-test.json"
+    if path.exists():
+        test = read_json(path)
+        if test["accountKey"] != account_key(settings):
+            raise BridgeError("The unfinished connection test belongs to a different Outlook account.")
+        return test
+    return None
+
+
+def test_handle(test):
+    return {key: test.get(key) for key in ("token", "calendarID", "start", "localID")}
+
+
+def visible_events(settings, interactive, start, end):
+    raw = graph_events(settings, interactive, start, end)
+    test = pending_test(settings)
+    if test:
+        raw = [row for row in raw if row.get("id") != test.get("remoteID")
+               and row.get("transactionId") != test["token"]]
+    return normalize_events(raw, bool(settings.get("two_way")))
+
+
+def run_connection_test(args):
+    with (STATE / "sync.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        settings = config()
+        if not settings.get("two_way"):
+            raise BridgeError("Enable two-way sync before testing calendar writes.")
+        token = str(UUID(args.token))
+        if token != args.token or not args.calendar:
+            raise BridgeError("Invalid connection test.")
+        path = STATE / "connection-test.json"
+        test = pending_test(settings)
+        new = test is None
+        if new:
+            if args.action != "start":
+                raise BridgeError("This connection test has already ended.")
+            start = (datetime.now(UTC) - timedelta(days=2)).replace(second=0, microsecond=0)
+            test = {"token": token, "accountKey": account_key(settings), "calendarID": args.calendar,
+                    "start": start.isoformat(timespec="seconds")}
+            # Persist ownership before either calendar receives an appointment.
+            write_json(path, test)
+        if (test["token"], test["calendarID"]) != (token, args.calendar):
+            raise BridgeError("Finish cleaning up the previous connection test first.")
+        start = datetime.fromisoformat(test["start"])
+        end = start + timedelta(minutes=5)
+
+        def request(op, *, allow_missing=False, **params):
+            replies = graph_events(settings, False, test["start"], end.isoformat(), changes=[
+                {"op": op, "key": token, "probe": token, **params}])
+            if len(replies) != 1 or replies[0].get("key") != token:
+                raise BridgeError("Microsoft did not confirm the test operation.")
+            reply = replies[0]
+            if op == "create" and new and reply.get("status") in (400, 401, 403):
+                # Microsoft rejected this first POST. There cannot be a prior accepted attempt for this token.
+                path.unlink()
+            if allow_missing and reply.get("status") == 404:
+                return None
+            if reply.get("protected"):
+                raise BridgeError("The test appointment changed or gained guests. Check it in Outlook.")
+            if not reply.get("ok"):
+                raise BridgeError("Microsoft did not confirm the test operation.")
+            return reply
+
+        def inspect():
+            reply = request("inspect", id=test["remoteID"], allow_missing=True)
+            if reply is None:
+                return None
+            row, = normalize_events([reply["event"]], writable=True)
+            if (row["transaction"], row["graphId"], row["kind"]) != (token, test["remoteID"], "appointment") or not row["version"]:
+                raise BridgeError("Microsoft could not identify the temporary appointment.")
+            if not test.get("seen"):
+                test["seen"] = True
+                write_json(path, test)
+            return row
+
+        def read_back(expected):
+            for delay in (0, 0.5, 2):
+                if delay:
+                    time.sleep(delay)
+                row = inspect()
+                if expected(row):
+                    return row
+            raise BridgeError("Microsoft has not confirmed the test change. Run the check again.")
+
+        if args.action == "finish":
+            if not test.get("removed"):
+                raise BridgeError("Outlook cleanup is still pending.")
+            path.unlink()
+            return {}
+        if test.get("removed"):
+            if args.action != "remove":
+                raise BridgeError("Finish cleaning up the previous connection test first.")
+            return {}
+
+        if not test.get("remoteID"):
+            if not new:
+                # A successful POST may have lost its reply. Recover its immutable ID before replaying.
+                rows = graph_events(settings, False, test["start"], end.isoformat())
+                matches = [row["id"] for row in rows if row.get("transactionId") == token]
+                if len(matches) > 1:
+                    raise BridgeError("Microsoft returned multiple test appointments. Check them in Outlook.")
+                if matches:
+                    test["remoteID"] = matches[0]
+            if not test.get("remoteID"):
+                body = {"transactionId": token, "subject": "Calendar Bridge connection test",
+                        "isReminderOn": False, "showAs": "free",
+                        "start": {"dateTime": start.strftime("%Y-%m-%dT%H:%M:%S"), "timeZone": "UTC"},
+                        "end": {"dateTime": end.strftime("%Y-%m-%dT%H:%M:%S"), "timeZone": "UTC"}}
+                test["submittedAt"] = timestamp()
+                write_json(path, test)
+                test["remoteID"] = request("create", body=body)["id"]
+            write_json(path, test)
+        if args.action == "remove":
+            row = inspect()
+            if row is None and not test.get("seen") and test.get("submittedAt"):
+                age = datetime.now(UTC) - datetime.fromisoformat(test["submittedAt"])
+                if age < timedelta(minutes=5):
+                    # A new POST can reach the event endpoint after its acknowledgement.
+                    row = read_back(lambda item: item is not None)
+            if row:
+                request("delete", id=row["graphId"], version=row["version"], kind="appointment", allow_missing=True)
+                read_back(lambda item: item is None)
+            test["removed"] = True
+            write_json(path, test)
+            return {}
+
+        row = read_back(lambda item: item is not None)
+        if args.action == "start":
+            test["initial"] = two_way.fields(row)
+            write_json(path, test)
+        else:
+            if not args.local_id or (test.get("localID") and test["localID"] != args.local_id):
+                raise BridgeError("The local test appointment changed.")
+            test["localID"] = args.local_id
+            write_json(path, test)
+            if args.action == "push":
+                if args.location != "Checked in Apple Calendar":
+                    raise BridgeError("Apple Calendar did not confirm the test edit.")
+                initial = test["initial"]
+                uid = row["uid"]
+                item = {**initial, "marker": uid, "location": args.location}
+                capture = {"calendarID": args.calendar, "accountKey": test["accountKey"], "zone": "UTC",
+                           "items": {args.local_id: item}}
+                ledger = {"calendarID": args.calendar, "accountKey": test["accountKey"],
+                          "entries": {uid: {"localId": args.local_id, "local": initial, "outlook": initial}}}
+                plan = two_way.reconcile(capture, ledger, [row], {})
+                changes = plan["mutations"]
+                if len(changes) != 1 or changes[0]["op"] != "patch" or set(changes[0]["body"]) != {"location"}:
+                    raise BridgeError("The test edit could not be synced safely.")
+                body = changes[0]["body"]
+            else:
+                if row["location"] != "Checked in Apple Calendar":
+                    raise BridgeError("The test appointment changed in Outlook.")
+                body = {"location": {"displayName": "Checked in Outlook"}}
+            request("patch", id=row["graphId"], version=row["version"], kind="appointment", body=body)
+            row = read_back(lambda item: item and item["location"] == body["location"]["displayName"])
+        return {"probe": test_handle(test), "event": row}
 
 
 def sync_two_way():
@@ -219,7 +382,7 @@ def sync_two_way():
         decision = capture.get("decision") or {}
 
         def fetch():
-            return normalize_events(graph_events(settings, False, start, end), writable=True)
+            return visible_events(settings, False, start, end)
 
         remote = fetch()
         plan = two_way.reconcile(capture, ledger, remote, receipts, decision)
@@ -318,6 +481,12 @@ def main():
     setup.add_argument("--cached", action="store_true", help="Try an existing Microsoft sign-in.")
     writer = commands.add_parser("enable-two-way")
     writer.add_argument("--cached", action="store_true", help="Use a previously granted calendar permission.")
+    probe = commands.add_parser("connection-test")
+    probe.add_argument("action", choices=("start", "push", "return", "remove", "finish"))
+    probe.add_argument("--calendar", required=True)
+    probe.add_argument("--token", required=True)
+    probe.add_argument("--local-id")
+    probe.add_argument("--location")
     for name in ("install", "status", "refresh", "retire-subscription", "sync-two-way"):
         commands.add_parser(name)
     args = parser.parse_args()
@@ -333,7 +502,11 @@ def main():
             settings = config()
             status.update(account=settings["account"], accountKey=account_key(settings),
                           twoWay=bool(settings.get("two_way")))
+            if test := pending_test(settings):
+                status["probe"] = test_handle(test)
         print(json.dumps(status))
+    elif args.command == "connection-test":
+        print(json.dumps(run_connection_test(args)))
     elif args.command == "enable-two-way":
         update_snapshot({**config(), "two_way": True}, interactive=not args.cached)
         print("Two-way calendar permission verified.")

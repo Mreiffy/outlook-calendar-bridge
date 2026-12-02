@@ -100,22 +100,21 @@ final class CalendarMirror {
         store.reset()
     }
 
-    func applySnapshot() throws -> CalendarMirrorSummary {
-        guard hasAccess else {
-            throw CalendarMirrorError.accessRequired
-        }
-
+    func latestSnapshot() throws -> OutlookSnapshot {
         let support = try FileManager.default.url(
             for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false
         )
         let file = support.appendingPathComponent("Outlook Calendar Bridge/state/events.json")
-        let snapshot: OutlookSnapshot
         do {
-            snapshot = try JSONDecoder().decode(OutlookSnapshot.self, from: Data(contentsOf: file))
+            return try JSONDecoder().decode(OutlookSnapshot.self, from: Data(contentsOf: file))
         } catch {
             throw CalendarMirrorError.invalidSnapshot
         }
+    }
 
+    func applySnapshot() throws -> CalendarMirrorSummary {
+        guard hasAccess else { throw CalendarMirrorError.accessRequired }
+        let snapshot = try latestSnapshot()
         let iso = ISO8601DateFormatter()
         guard let start = iso.date(from: snapshot.windowStart),
               let end = iso.date(from: snapshot.windowEnd), start < end,

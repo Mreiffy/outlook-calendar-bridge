@@ -18,19 +18,33 @@ $headers = @{ Prefer = 'outlook.timezone="UTC", IdType="ImmutableId"' }
 function Invoke-CalendarChange($change) {
     $op = $change.op
     $argsForGraph = @{ Headers = $headers.Clone(); OutputType = 'PSObject' }
+    $probe = $change.probe
+    if ($probe -and ($probe -notmatch '^[0-9a-f-]{36}$' -or $op -notin @('create','inspect','patch','delete'))) {
+        throw 'Invalid connection test operation.'
+    }
     if ($op -eq 'create') {
         if (-not $change.body.transactionId -or $change.body.ContainsKey('attendees')) {
             throw 'Invalid appointment.'
         }
+        if ($probe -and ($change.body.transactionId -cne $probe -or $change.body.isReminderOn -ne $false -or
+                $change.body.showAs -ne 'free')) { throw 'Invalid test appointment.' }
         $method = 'POST'
         $uri = "$graph/me/calendar/events"
         $body = $change.body
     } else {
-        if ($op -notin @('patch','delete','accept','tentativelyAccept','decline') -or
-            -not $change.id -or -not $change.version) { throw 'Invalid event operation.' }
+        $inspecting = $op -eq 'inspect' -and $probe
+        if ((-not $inspecting -and ($op -notin @('patch','delete','accept','tentativelyAccept','decline') -or
+                -not $change.version)) -or -not $change.id) { throw 'Invalid event operation.' }
         $uri = "$graph/me/calendar/events/" + [Uri]::EscapeDataString($change.id)
         $fields = '?$select=id,changeKey,isOrganizer,attendees,type,sensitivity,responseStatus,isCancelled'
+        if ($probe) { $fields += ',transactionId,subject,start,end,isAllDay,location,showAs' }
         $current = Invoke-MgGraphRequest -Method GET -Uri ($uri + $fields) @argsForGraph
+        if ($probe -and ($current.transactionId -cne $probe -or $current.type -ne 'singleInstance' -or
+                $current.isOrganizer -ne $true -or $null -eq $current.attendees -or $current.attendees.Count -ne 0 -or
+                $current.sensitivity -ne 'normal' -or $current.isCancelled -ne $false)) {
+            return @{ protected = $true }
+        }
+        if ($inspecting) { return @{ ok = $true; event = $current } }
         $version = $current.'@odata.etag'
         if (-not $version -and $current.changeKey) { $version = 'W/"' + $current.changeKey + '"' }
         if ($version -cne $change.version -or $current.isCancelled) { return @{ stale = $true } }
@@ -56,6 +70,7 @@ function Invoke-CalendarChange($change) {
         if ($op -in @('patch','create')) {
             $allowed = @('subject','start','end','isAllDay','location','showAs')
             if ($op -eq 'create') { $allowed += 'transactionId' }
+            if ($probe -and $op -eq 'create') { $allowed += 'isReminderOn' }
             foreach ($key in $body.Keys) {
                 if ($key -notin $allowed) { throw 'Invalid event field.' }
             }
@@ -93,7 +108,7 @@ try {
             try {
                 $reply = Invoke-CalendarChange $change
             } catch {
-                $status = [int]$_.Exception.Response.StatusCode
+                $status = [int]($_.Exception.Response.StatusCode ?? $_.Exception.ResponseStatusCode)
                 $reply = @{ ok = $false; status = $status; stale = $status -in @(404,409,412) }
             }
             $reply.key = $change.key

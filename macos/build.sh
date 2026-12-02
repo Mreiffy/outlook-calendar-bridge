@@ -6,9 +6,28 @@ output="${1:-$source_root/dist}"
 python="${BUILD_PYTHON:-python3}"
 architecture="${BRIDGE_ARCH:-$(uname -m)}"
 identity="${DEVELOPER_ID:-}"
+notary_profile="${NOTARY_PROFILE:-}"
 minimum="${BRIDGE_MIN_MACOS:-14.0}"
 work=$(/usr/bin/mktemp -d)
 trap '/bin/rm -rf -- "$work"' EXIT
+
+if [[ -n "$notary_profile" && -z "$identity" ]]; then
+  echo 'Set DEVELOPER_ID to the Developer ID Application signing identity for notarization.' >&2
+  exit 1
+fi
+
+notarize() {
+  local submission="$1" target="$2"
+  /usr/bin/xcrun notarytool submit "$submission" --keychain-profile "$notary_profile" \
+    --wait --output-format plist > "$work/notary.plist"
+  if [[ "$(/usr/libexec/PlistBuddy -c 'Print :status' "$work/notary.plist")" != Accepted ]]; then
+    echo 'Apple did not accept the submission. Use its submission ID to inspect the notary log.' >&2
+    /usr/libexec/PlistBuddy -c 'Print :id' "$work/notary.plist" >&2
+    return 1
+  fi
+  /usr/bin/xcrun stapler staple "$target"
+  /usr/bin/xcrun stapler validate "$target"
+}
 
 case "$architecture" in
   arm64|x86_64) slices=("$architecture") ;;
@@ -46,6 +65,7 @@ for slice in "${slices[@]}"; do
   /usr/bin/xcrun swiftc -O -parse-as-library -swift-version 5 -sdk "$sdk" \
     -target "$slice-apple-macosx$minimum" "$source_root/macos/OutlookCalendarBridge.swift" \
     "$source_root/macos/CalendarMirror.swift" "$source_root/macos/TwoWayCalendar.swift" \
+    "$source_root/macos/ConnectionTest.swift" \
     -o "$work/OutlookCalendarBridge-$slice"
 done
 if [[ "$architecture" == universal2 ]]; then
@@ -71,15 +91,28 @@ else
   /usr/bin/codesign --force --sign - "$bundle"
 fi
 /usr/bin/codesign --verify --deep --strict "$bundle"
+if [[ -n "$notary_profile" ]]; then
+  /usr/bin/ditto -c -k --keepParent "$bundle" "$work/application.zip"
+  notarize "$work/application.zip" "$bundle"
+  /usr/sbin/spctl --assess --type execute "$bundle"
+fi
 
-/usr/bin/ditto --noextattr --noacl "$bundle" "$app"
+# Stapling can use extended attributes. Preserve Apple's ticket in signed distributions.
+copy_flags=(--noextattr --noacl)
+if [[ -n "$notary_profile" ]]; then copy_flags=(--noacl); fi
+/usr/bin/ditto "${copy_flags[@]}" "$bundle" "$app"
 mkdir "$work/disk"
 ln -s /Applications "$work/disk/Applications"
-/usr/bin/ditto --noextattr --noacl "$bundle" "$work/disk/$name.app"
+/usr/bin/ditto "${copy_flags[@]}" "$bundle" "$work/disk/$name.app"
+if [[ -n "$notary_profile" ]]; then /usr/bin/xcrun stapler validate "$work/disk/$name.app"; fi
 dmg="$output/Outlook-Calendar-Bridge-$architecture.dmg"
 /usr/bin/hdiutil create -quiet -ov -format UDZO -fs HFS+ -volname "$name" \
   -srcfolder "$work/disk" "$dmg"
 if [[ -n "$identity" ]]; then
   /usr/bin/codesign --force --timestamp --sign "$identity" "$dmg"
+fi
+if [[ -n "$notary_profile" ]]; then
+  notarize "$dmg" "$dmg"
+  /usr/sbin/spctl --assess --type open --context context:primary-signature "$dmg"
 fi
 printf 'Application: %s\nDisk image: %s\n' "$app" "$dmg"
