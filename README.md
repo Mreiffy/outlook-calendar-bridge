@@ -1,0 +1,58 @@
+# Outlook Calendar Bridge
+
+See your Microsoft 365 work or school calendar in Apple Calendar on your Mac. The bridge adds a calendar called **Outlook (On My Mac)** and keeps it up to date while the app is running.
+
+**[Download for Mac (.dmg)](https://github.com/Mreiffy/outlook-calendar-bridge/releases/download/v0.3.1/Outlook-Calendar-Bridge.dmg)** · macOS 14 or later · Apple silicon and Intel
+
+## Connect your calendar
+
+1. Open the download, drag **Outlook Calendar Bridge** into **Applications**, then open the app from Applications. This preview uses an ad hoc signature. If macOS blocks the first launch, open **System Settings → Privacy & Security → Open Anyway** after attempting to open the app. On a managed Mac, your IT team may need to allow it. [Apple’s opening instructions](https://support.apple.com/en-us/102445)
+2. Enter your primary work email and click **Connect Outlook**. The first connection downloads Microsoft’s sign-in components. A Microsoft sign-in window opens for **Microsoft Graph Command Line Tools**. Select the same work account. If your organization requires approval, expand **Microsoft asking for admin approval?** in the bridge, click **Copy justification**, and paste it into Microsoft’s request. After approval, click **Connect Outlook** again.
+3. When macOS asks for Calendar permission, choose **Allow Full Access**. The bridge uses that permission to maintain its own calendar. Click **Open Apple Calendar**, show the sidebar with **View → Show Calendar List**, and select **Outlook (On My Mac)** under **On My Mac**. Check a familiar upcoming appointment against Outlook.
+
+The calendar icon in the Mac menu bar shows the last successful sync. Use **Sync Now** there for an immediate refresh. The bridge checks every five minutes while running and keeps working when you close its window. If the bridge shows **Open at Login**, click it to enable background sync after restarting your Mac.
+
+## If your calendar is empty
+
+- **Apple Calendar access was denied.** In the bridge, click **Open Calendar Privacy Settings**, allow full Calendar access for Outlook Calendar Bridge, then click **Enable Calendar Sync** or **Sync Now**.
+- **The bridge asks for an On My Mac calendar.** Open Apple Calendar and choose **File → New Calendar → On My Mac**. Return to the bridge and click **Enable Calendar Sync**.
+- **The bridge shows a successful sync.** Look at the event in your primary Outlook calendar, check that its date falls between 30 days ago and 365 days ahead, and make sure **Outlook (On My Mac)** is checked in the Apple Calendar sidebar.
+
+## Edit from Apple Calendar (optional preview)
+
+Viewing events is the default and has been verified with a live Microsoft 365 calendar. Two-way sync has passed automated tests for edits, conflicts and invitation responses. Live write verification is pending.
+
+Click **Enable Two-Way Sync** in the bridge and sign in with the same account. Your organization may ask for separate approval for calendar write access. The bridge’s **Copy justification** button provides the wording for that request. After approval, click **Enable Two-Way Sync** again.
+
+| What you want to do | Where to do it |
+| --- | --- |
+| Create or edit a personal work appointment | Choose **Outlook (On My Mac)** as its calendar in Apple Calendar. The bridge syncs the title, location, times, all-day dates and supported free/busy settings. |
+| Delete a personal work appointment | Delete it from the bridge calendar. Two-way sync also deletes it from Outlook. |
+| Update a meeting you organize | Edit the meeting in Apple Calendar, then use **Review Changes** in the bridge to confirm the update to attendees. |
+| Accept, tentatively accept or decline an invitation | Open **Meetings and Invitations** in the bridge and choose your response. |
+| Change guests, a recurring series or a private event | Use **Open in Outlook**. |
+| Resolve an edit made in both apps | **Review Changes** lets you choose which version of the conflicting detail to keep. |
+
+## What the bridge can access
+
+Each person signs in to their own Microsoft account. View-only mode requests delegated `Calendars.ReadBasic`. Two-way mode requests delegated `Calendars.ReadWrite`. Your Microsoft 365 organization controls consent. Apple’s separate Calendar permission lets the app read back and update its dedicated local calendar.
+
+The bridge connects directly to Microsoft. Calendar snapshots and sync settings stay in your Mac user account. Events marked private, personal or confidential appear as **Private event** with the location hidden. The last successful copy stays visible if a refresh fails.
+
+<details>
+<summary>Build from source</summary>
+
+On macOS, install the Xcode command-line tools and Python with PyInstaller. To build a universal app for Apple silicon and Intel, use a Python.org universal2 installation. [Python for macOS](https://www.python.org/downloads/macos/)
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install 'PyInstaller==6.22.3'
+BRIDGE_ARCH=universal2 BUILD_PYTHON="$PWD/.venv/bin/python" ./macos/build.sh
+python3 -m unittest -v
+```
+
+The build creates an app and disk image in `dist/` and checks that the bundled runtime supports the minimum macOS version. For Developer ID distribution, set `DEVELOPER_ID` to your signing identity and submit and staple the resulting disk image using Apple’s notary service. [Apple’s distribution guide](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)
+
+The bridge is MIT-licensed. The installer includes the runtime notices. The time zone mapping comes from Unicode CLDR 48. [MIT license](LICENSE) · [Runtime notices](macos/THIRD-PARTY-NOTICES.txt) · [Unicode license](UNICODE-LICENSE.txt)
+
+</details>

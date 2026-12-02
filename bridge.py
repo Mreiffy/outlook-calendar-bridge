@@ -1,0 +1,353 @@
+#!/usr/bin/env python3
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import plistlib
+import re
+import subprocess
+import sys
+import tempfile
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import two_way
+
+RESOURCES = Path(__file__).resolve().parent
+SUPPORT = Path.home() / "Library" / "Application Support" / "Outlook Calendar Bridge"
+TOOLS = SUPPORT / "tools"
+STATE = SUPPORT / "state"
+CONFIG = STATE / "config.json"
+SNAPSHOT = STATE / "events.json"
+STATUS = STATE / "status.json"
+LEGACY_AGENT = "local.outlook-calendar-bridge"
+UTC = timezone.utc
+ZONES = json.loads((RESOURCES / "windows-zones.json").read_text(encoding="utf-8"))
+
+
+class BridgeError(Exception):
+    pass
+
+
+def atomic_write(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        tmp.write(data)
+        tmp_path = Path(tmp.name)
+    try:
+        tmp_path.replace(path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def write_json(path, value):
+    atomic_write(path, (json.dumps(value, indent=2) + "\n").encode())
+
+
+def config():
+    if not CONFIG.exists():
+        raise BridgeError("Open Outlook Calendar Bridge to connect your account.")
+    return read_json(CONFIG)
+
+
+def timestamp():
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def parse_date(value):
+    # Microsoft Graph can return seven fractional-second digits and no offset.
+    iso = re.sub(r"(\.\d{6})\d+", r"\1", value["dateTime"]).replace("Z", "+00:00")
+    date = datetime.fromisoformat(iso)
+    if date.tzinfo is None:
+        name = value["timeZone"]
+        date = date.replace(tzinfo=ZoneInfo(ZONES.get(name, name)))
+    return date
+
+
+def event_date(value, original_zone, all_day):
+    date = parse_date(value)
+    if all_day:
+        # Graph usually returns a nominal midnight for all-day dates. If it
+        # returns a converted instant, recover the date in the source zone.
+        if any((date.hour, date.minute, date.second, date.microsecond)) and original_zone:
+            try:
+                date = date.astimezone(ZoneInfo(ZONES.get(original_zone, original_zone)))
+            except (ZoneInfoNotFoundError, ValueError):
+                # Legacy custom Windows zones have no standard mapping.
+                pass
+        return date.strftime("%Y%m%d")
+    return date.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
+
+
+def normalize_events(events, writable=False):
+    normalized = {}
+    for event in events:
+        if event.get("isCancelled"):
+            continue
+        uid = hashlib.sha256(event["id"].encode()).hexdigest()
+        all_day = event.get("isAllDay", False)
+        private = event.get("sensitivity") in {"private", "confidential", "personal"}
+        normalized[uid] = {
+            "uid": uid,
+            "title": "Private event" if private else (event.get("subject") or "Untitled event"),
+            "location": None if private else ((event.get("location") or {}).get("displayName") or None),
+            "start": event_date(event["start"], event.get("originalStartTimeZone"), all_day),
+            "end": event_date(event["end"], event.get("originalEndTimeZone"), all_day),
+            "allDay": all_day,
+            "free": event.get("showAs") == "free",
+        }
+        if writable:
+            kind = "appointment"
+            is_invited = event.get("isOrganizer") is False
+            if private:
+                kind = "private"
+            elif is_invited:
+                kind = "invitation"
+            elif event.get("type") != "singleInstance":
+                kind = "series"
+            elif event.get("isOrganizer") is not True:
+                kind = "readOnly"
+            elif event.get("bridgeHasGuests"):
+                kind = "organizedMeeting"
+            key = event.get("changeKey")
+            normalized[uid].update(
+                graphId=event["id"], kind=kind, version=event.get("@odata.etag") or (f'W/"{key}"' if key else ""),
+                transaction=event.get("transactionId"), link=event.get("webLink"),
+                response=(event.get("responseStatus") or {}).get("response"),
+                meeting=is_invited or bool(event.get("bridgeHasGuests")),
+            )
+    return [normalized[uid] for uid in sorted(normalized)]
+
+
+def graph_events(settings, interactive, start, end, changes=None):
+    with tempfile.TemporaryDirectory(dir=STATE) as tmp:
+        output = Path(tmp) / "events.json"
+        command = [str(TOOLS / "powershell/pwsh"), "-NoProfile"]
+        if not interactive:
+            command.append("-NonInteractive")
+        command.extend(["-File", str(RESOURCES / "graph.ps1"),
+                        "-ModulePath", str(TOOLS / "graph/Microsoft.Graph.Authentication.psd1"),
+                        "-Tenant", settings["tenant"], "-Account", settings["account"],
+                        "-OutputFile", str(output), "-Start", start, "-End", end])
+        env = dict(os.environ, POWERSHELL_TELEMETRY_OPTOUT="1", POWERSHELL_UPDATECHECK="Off",
+                   NO_COLOR="1", TERM="dumb")
+        if settings.get("two_way"):
+            command.append("-WriteAccess")
+        if changes is not None:
+            if not settings.get("two_way"):
+                raise BridgeError("Enable two-way sync to update Outlook.")
+            requests = Path(tmp) / "changes.json"
+            write_json(requests, changes)
+            command.extend(["-ChangesFile", str(requests)])
+        if interactive:
+            error_marker = ""
+            with subprocess.Popen(command, env=env, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, text=True, errors="replace") as process:
+                for line in process.stdout:
+                    if line.startswith("OUTLOOK_BRIDGE_FAILURE: "):
+                        error_marker = line.strip().partition(": ")[2]
+                    else:
+                        print(line, end="", flush=True)
+                return_code = process.wait()
+        else:
+            try:
+                result = subprocess.run(command, env=env, stdin=subprocess.DEVNULL,
+                                        capture_output=True, check=False, timeout=90)
+                return_code = result.returncode
+                marker = re.search(rb"(?m)^OUTLOOK_BRIDGE_FAILURE: ([^\r\n]+)", result.stderr)
+                error_marker = marker.group(1).decode() if marker else ""
+            except subprocess.TimeoutExpired as exc:
+                raise BridgeError("Microsoft sign-in or calendar fetch timed out. Reconnect to resume.") from exc
+        if return_code or not output.exists():
+            safe_marker = re.fullmatch(r"(Sign-in|Account mismatch|Calendar read|Calendar write)( \(AADSTS[0-9]+\))?", error_marker)
+            detail = f" ({safe_marker.group(0)})" if safe_marker else ""
+            raise BridgeError(f"Microsoft Graph could not sync the calendar{detail}.")
+        events = read_json(output)
+        if not isinstance(events, list):
+            raise BridgeError("Microsoft Graph returned an unexpected calendar response.")
+        return events
+
+
+def update_snapshot(settings, interactive=False):
+    with (STATE / "sync.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if CONFIG.exists() and config().get("two_way"):
+            settings = {**settings, "two_way": True}
+        previous = read_json(STATUS) if STATUS.exists() else {}
+        now = datetime.now(UTC)
+        attempt = now.isoformat(timespec="seconds")
+        start = (now - timedelta(days=30)).isoformat(timespec="seconds")
+        end = (now + timedelta(days=365)).isoformat(timespec="seconds")
+        try:
+            events = normalize_events(graph_events(settings, interactive, start, end), bool(settings.get("two_way")))
+            fetched_at = timestamp()
+            write_json(SNAPSHOT, {"windowStart": start, "windowEnd": end,
+                                  "fetchedAt": fetched_at, "events": events})
+            write_json(CONFIG, settings)
+            write_json(STATUS, {"attempt": attempt, "last_success": fetched_at, "events": len(events)})
+        except (BridgeError, OSError, ValueError, TypeError, KeyError) as exc:
+            message = str(exc) if isinstance(exc, BridgeError) else "The calendar response could not be processed."
+            write_json(STATUS, {**previous, "attempt": attempt, "error": message})
+            raise BridgeError(message) from exc
+
+
+def account_key(settings):
+    return hashlib.sha256(settings["account"].casefold().encode()).hexdigest()
+
+
+def sync_two_way():
+    with (STATE / "sync.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        settings = config()
+        capture = read_json(STATE / "capture.json")
+        owner = account_key(settings)
+        if not settings.get("two_way") or capture.get("accountKey") != owner:
+            raise BridgeError("The Outlook account or two-way permission has changed.")
+        ledger_path = STATE / "two-way-ledger.json"
+        ledger = read_json(ledger_path) if ledger_path.exists() else {}
+        receipt_path = STATE / "create-receipts.json"
+        journal = read_json(receipt_path) if receipt_path.exists() else {}
+        if journal and (journal["accountKey"], journal["calendarID"]) != (owner, capture["calendarID"]):
+            raise BridgeError("The linked local calendar has changed. Reconnect the dedicated calendar.")
+        receipts = journal.get("receipts", {})
+        start, end = capture["windowStart"], capture["windowEnd"]
+        decision = capture.get("decision") or {}
+
+        def fetch():
+            return normalize_events(graph_events(settings, False, start, end), writable=True)
+
+        remote = fetch()
+        plan = two_way.reconcile(capture, ledger, remote, receipts, decision)
+        changes = plan["mutations"]
+        message = None
+        if decision.get("choice") in ("accept", "tentativelyAccept", "decline"):
+            row = next((e for e in remote if e["uid"] == decision.get("uid")), {})
+            desired = {"accept": "accepted", "tentativelyAccept": "tentativelyAccepted", "decline": "declined"}
+            if row.get("kind") == "invitation" and row.get("response") == desired[decision["choice"]]:
+                message = "Outlook already has your response."
+            elif row.get("kind") == "invitation" and row.get("version") and row["version"] == decision.get("version"):
+                changes.append({"op": decision["choice"], "key": row["uid"], "id": row["graphId"],
+                                "version": row["version"]})
+            else:
+                message = "This invitation changed. Review the latest version before replying."
+        if changes:
+            replies = graph_events(settings, False, start, end, changes=changes)
+            requests = {change["key"]: change for change in changes}
+            for reply in replies:
+                action = requests[reply["key"]]
+                if reply.get("ok") and action["op"] == "create":
+                    receipts[action["key"]] = hashlib.sha256(reply["id"].encode()).hexdigest()
+                if reply.get("ok") and action["op"] in ("accept", "tentativelyAccept", "decline"):
+                    message = "Your response was sent to Outlook."
+                if reply.get("stale"):
+                    message = "Outlook changed during sync. Review the refreshed calendar."
+                elif not reply.get("ok"):
+                    message = "Outlook could not save every change. Your pending edits are kept on this Mac."
+            # Keep create acknowledgements across a crash or a delayed calendarView response.
+            write_json(receipt_path, {"accountKey": owner, "calendarID": capture["calendarID"], "receipts": receipts})
+            remote = fetch()
+            plan = two_way.reconcile(capture, ledger, remote, receipts, decision)
+        if plan.pop("mutations"):
+            message = message or "Pending changes will be checked on the next refresh."
+        # Receipt protection is no longer needed after EventKit acknowledges the pair in its ledger.
+        entries = ledger.get("entries", {})
+        receipts = {key: uid for key, uid in receipts.items() if entries.get(uid, {}).get("localId") != key}
+        write_json(receipt_path, {"accountKey": owner, "calendarID": capture["calendarID"], "receipts": receipts})
+        fetched = timestamp()
+        snapshot = {"windowStart": start, "windowEnd": end, "fetchedAt": fetched, "events": remote}
+        plan.update(ticket=capture["ticket"], calendarID=capture["calendarID"], message=message)
+        write_json(STATE / "two-way-result.json", {**snapshot, "plan": plan})
+        write_json(SNAPSHOT, snapshot)
+        write_json(STATUS, {"attempt": fetched, "last_success": fetched, "events": len(remote)})
+
+
+def retire_subscription():
+    plist = Path.home() / "Library" / "LaunchAgents" / f"{LEGACY_AGENT}.plist"
+    if plist.exists():
+        with plist.open("rb") as handle:
+            agent = plistlib.load(handle)
+        if agent.get("Label") != LEGACY_AGENT or agent.get("ProgramArguments", [])[-1:] != ["serve"]:
+            raise BridgeError("The earlier subscription service could not be identified.")
+        target = f"gui/{os.getuid()}/{LEGACY_AGENT}"
+        running = subprocess.run(["/bin/launchctl", "print", target],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+        if running:
+            subprocess.run(["/bin/launchctl", "bootout", target], check=True)
+        plist.unlink()
+    with (STATE / "sync.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if CONFIG.exists():
+            settings = config()
+            if "feed_key" in settings:
+                del settings["feed_key"]
+                write_json(CONFIG, settings)
+        (STATE / "calendar.ics").unlink(missing_ok=True)
+
+
+def connection_settings(account, tenant):
+    if CONFIG.exists():
+        settings = config()
+        if ((account and settings["account"].casefold() != account.casefold())
+                or (tenant and settings["tenant"].casefold() != tenant.casefold())):
+            raise BridgeError("This Mac is already linked to a different Outlook account.")
+        return settings
+    if not account or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", account):
+        raise BridgeError("Enter the primary email address of your Microsoft account.")
+    if tenant and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", tenant):
+        raise BridgeError("Use a Microsoft directory ID or tenant domain for --tenant.")
+    return {"account": account, "tenant": tenant or "common"}
+
+
+def connect(args):
+    credentials = connection_settings(args.account, args.tenant)
+    update_snapshot(credentials, interactive=not args.cached)
+    print(f"Outlook is connected. {read_json(STATUS)['events']} events fetched.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Mirror your Outlook calendar on this Mac.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    setup = commands.add_parser("connect")
+    setup.add_argument("--tenant", help="Microsoft tenant ID or domain. Defaults to common.")
+    setup.add_argument("--account", type=str.strip, help="Primary Outlook email address.")
+    setup.add_argument("--cached", action="store_true", help="Try an existing Microsoft sign-in.")
+    writer = commands.add_parser("enable-two-way")
+    writer.add_argument("--cached", action="store_true", help="Use a previously granted calendar permission.")
+    for name in ("install", "status", "refresh", "retire-subscription", "sync-two-way"):
+        commands.add_parser(name)
+    args = parser.parse_args()
+    os.umask(0o077)
+    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if args.command == "connect":
+        connect(args)
+    elif args.command == "install":
+        subprocess.run(["/bin/bash", str(RESOURCES / "install-tools.sh"), str(SUPPORT)], check=True)
+    elif args.command == "status":
+        status = read_json(STATUS) if STATUS.exists() else {}
+        if CONFIG.exists():
+            settings = config()
+            status.update(account=settings["account"], accountKey=account_key(settings),
+                          twoWay=bool(settings.get("two_way")))
+        print(json.dumps(status))
+    elif args.command == "enable-two-way":
+        update_snapshot({**config(), "two_way": True}, interactive=not args.cached)
+        print("Two-way calendar permission verified.")
+    elif args.command == "sync-two-way":
+        sync_two_way()
+    elif args.command == "retire-subscription":
+        retire_subscription()
+    else:
+        update_snapshot(config())
+        print("Calendar refreshed.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (BridgeError, OSError, subprocess.CalledProcessError) as error:
+        sys.exit(str(error))

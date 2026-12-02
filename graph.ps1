@@ -1,0 +1,137 @@
+param(
+    [Parameter(Mandatory)][string] $Tenant,
+    [Parameter(Mandatory)][string] $Account,
+    [Parameter(Mandatory)][string] $OutputFile,
+    [Parameter(Mandatory)][string] $Start,
+    [Parameter(Mandatory)][string] $End,
+    [string] $ModulePath = (Join-Path $PSScriptRoot 'tools/graph/Microsoft.Graph.Authentication.psd1'),
+    [switch] $WriteAccess,
+    [string] $ChangesFile
+)
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$stage = 'Sign-in'
+$graph = 'https://graph.microsoft.com/v1.0'
+$headers = @{ Prefer = 'outlook.timezone="UTC", IdType="ImmutableId"' }
+
+function Invoke-CalendarChange($change) {
+    $op = $change.op
+    $argsForGraph = @{ Headers = $headers.Clone(); OutputType = 'PSObject' }
+    if ($op -eq 'create') {
+        if (-not $change.body.transactionId -or $change.body.ContainsKey('attendees')) {
+            throw 'Invalid appointment.'
+        }
+        $method = 'POST'
+        $uri = "$graph/me/calendar/events"
+        $body = $change.body
+    } else {
+        if ($op -notin @('patch','delete','accept','tentativelyAccept','decline') -or
+            -not $change.id -or -not $change.version) { throw 'Invalid event operation.' }
+        $uri = "$graph/me/calendar/events/" + [Uri]::EscapeDataString($change.id)
+        $fields = '?$select=id,changeKey,isOrganizer,attendees,type,sensitivity,responseStatus,isCancelled'
+        $current = Invoke-MgGraphRequest -Method GET -Uri ($uri + $fields) @argsForGraph
+        $version = $current.'@odata.etag'
+        if (-not $version -and $current.changeKey) { $version = 'W/"' + $current.changeKey + '"' }
+        if ($version -cne $change.version -or $current.isCancelled) { return @{ stale = $true } }
+        $argsForGraph.Headers['If-Match'] = $version
+        if ($op -in @('accept','tentativelyAccept','decline')) {
+            if ($current.isOrganizer -ne $false -or $current.sensitivity -ne 'normal') {
+                return @{ stale = $true }
+            }
+            $uri += "/$op"
+            $method = 'POST'
+            $body = @{ sendResponse = $true }
+        } else {
+            if ($current.type -ne 'singleInstance' -or $current.sensitivity -ne 'normal' -or
+                $current.isOrganizer -ne $true -or
+                ($current.attendees.Count -gt 0 -and $change.kind -ne 'organizedMeeting')) {
+                return @{ stale = $true }
+            }
+            $method = if ($op -eq 'patch') { 'PATCH' } else { 'DELETE' }
+            $body = $change.body
+        }
+    }
+    if ($null -ne $body) {
+        if ($op -in @('patch','create')) {
+            $allowed = @('subject','start','end','isAllDay','location','showAs')
+            if ($op -eq 'create') { $allowed += 'transactionId' }
+            foreach ($key in $body.Keys) {
+                if ($key -notin $allowed) { throw 'Invalid event field.' }
+            }
+        }
+        $argsForGraph.Body = ConvertTo-Json -InputObject $body -Depth 8 -Compress
+        $argsForGraph.ContentType = 'application/json'
+    }
+    $response = Invoke-MgGraphRequest -Method $method -Uri $uri @argsForGraph
+    if ($op -eq 'create' -and -not $response.id) { throw 'Missing appointment identifier.' }
+    return @{ ok = $true; id = $response.id }
+}
+
+try {
+    Import-Module $ModulePath -Global
+    $scope = if ($WriteAccess) { 'Calendars.ReadWrite' } else { 'Calendars.ReadBasic' }
+    # Use the same cached, account-hinted credential on setup and subsequent refreshes.
+    $connection = @{ TenantId = $Tenant; LoginHint = $Account; Scopes = $scope; ContextScope = 'CurrentUser'; NoWelcome = $true }
+    Connect-MgGraph @connection -ErrorAction Stop
+    $context = Get-MgContext
+    if (-not $context -or ($WriteAccess -and $context.Scopes -notcontains $scope)) {
+        throw 'Calendar consent is required.'
+    }
+    $stage = 'Calendar read'
+    $calendar = Invoke-MgGraphRequest -Method GET -Uri ($graph + '/me/calendar?$select=owner') -OutputType PSObject
+    if ($calendar.owner.address -ine $Account) {
+        $stage = 'Account mismatch'
+        throw 'The primary Outlook calendar does not match this account.'
+    }
+    $result = [System.Collections.Generic.List[object]]::new()
+    if ($ChangesFile) {
+        if (-not $WriteAccess) { throw 'Calendar write consent is required.' }
+        $stage = 'Calendar write'
+        $changes = Get-Content -Raw -LiteralPath $ChangesFile | ConvertFrom-Json -AsHashtable -NoEnumerate
+        foreach ($change in $changes) {
+            try {
+                $reply = Invoke-CalendarChange $change
+            } catch {
+                $status = [int]$_.Exception.Response.StatusCode
+                $reply = @{ ok = $false; status = $status; stale = $status -in @(404,409,412) }
+            }
+            $reply.key = $change.key
+            $result.Add($reply)
+            if (-not $reply.ok -and -not $reply.stale) { break }
+        }
+    } else {
+        $fields = 'id,subject,start,end,isAllDay,isCancelled,location,sensitivity,showAs,originalStartTimeZone,originalEndTimeZone'
+        if ($WriteAccess) { $fields += ',changeKey,type,isOrganizer,attendees,responseStatus,webLink,transactionId' }
+        $startQuery = [Uri]::EscapeDataString($Start)
+        $endQuery = [Uri]::EscapeDataString($End)
+        $uri = "$graph/me/calendarView?startDateTime=$startQuery&endDateTime=$endQuery&`$top=250&`$select=$fields"
+        $visited = [System.Collections.Generic.HashSet[string]]::new()
+        while ($uri) {
+            $parsed = [Uri] $uri
+            if ($parsed.Scheme -ne 'https' -or $parsed.Authority -ne 'graph.microsoft.com' -or $parsed.UserInfo -or
+                $parsed.AbsolutePath -notmatch '^/v1\.0/.*/calendarView$' -or
+                -not $visited.Add($uri) -or $visited.Count -gt 200) {
+                throw 'Microsoft Graph returned an unexpected calendar page URL.'
+            }
+            $page = Invoke-MgGraphRequest -Method GET -Uri $uri -Headers $headers -OutputType PSObject
+            if ($null -eq $page.value) { throw 'Microsoft Graph returned an invalid calendar page.' }
+            foreach ($event in $page.value) {
+                if ($WriteAccess) {
+                    # Event contents stay on the Mac. Only the fact that guests exist is needed.
+                    $event | Add-Member -NotePropertyName bridgeHasGuests -NotePropertyValue ($event.attendees.Count -gt 0) -Force
+                    $event.PSObject.Properties.Remove('attendees')
+                }
+                $result.Add($event)
+            }
+            $uri = $page.'@odata.nextLink'
+        }
+    }
+    ConvertTo-Json -InputObject ($result.ToArray()) -Depth 10 -Compress |
+        Set-Content -LiteralPath $OutputFile -Encoding utf8NoBOM
+} catch {
+    $code = [regex]::Match($_.Exception.ToString() + $_.ErrorDetails.Message, 'AADSTS[0-9]+').Value
+    if ($code) { [Console]::Error.WriteLine("OUTLOOK_BRIDGE_FAILURE: ${stage} (${code})") }
+    else { [Console]::Error.WriteLine("OUTLOOK_BRIDGE_FAILURE: ${stage}") }
+    exit 1
+}
