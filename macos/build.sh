@@ -103,6 +103,7 @@ if [[ -n "$notary_profile" ]]; then copy_flags=(--noacl); fi
 /usr/bin/ditto "${copy_flags[@]}" "$bundle" "$app"
 mkdir "$work/disk"
 ln -s /Applications "$work/disk/Applications"
+cp "$source_root/macos/Start Here.txt" "$work/disk/Start Here.txt"
 /usr/bin/ditto "${copy_flags[@]}" "$bundle" "$work/disk/$name.app"
 if [[ -n "$notary_profile" ]]; then /usr/bin/xcrun stapler validate "$work/disk/$name.app"; fi
 dmg="$output/Outlook-Calendar-Bridge-$architecture.dmg"

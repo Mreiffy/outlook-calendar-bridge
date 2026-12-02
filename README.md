@@ -2,13 +2,17 @@
 
 See your Microsoft 365 work or school calendar in Apple Calendar on your Mac. The bridge adds a calendar called **Outlook (On My Mac)** and keeps it up to date while the app is running.
 
-**[Download for Mac (.dmg)](https://github.com/Mreiffy/outlook-calendar-bridge/releases/download/v0.4.0/Outlook-Calendar-Bridge.dmg)** · macOS 14 or later · Apple silicon and Intel
+**[Download for Mac (.dmg)](https://github.com/Mreiffy/outlook-calendar-bridge/releases/download/v0.4.1/Outlook-Calendar-Bridge.dmg)** · macOS 14 or later · Apple silicon and Intel
 
 ## Connect your calendar
 
-1. Open the download, drag **Outlook Calendar Bridge** into **Applications**, then open the app from Applications. This preview uses an ad hoc signature. If macOS blocks the first launch, open **System Settings → Privacy & Security → Open Anyway** after attempting to open the app. On a managed Mac, your IT team may need to allow it. [Apple’s opening instructions](https://support.apple.com/en-us/102445)
-2. Enter your primary work email and click **Connect Outlook**. The first connection downloads Microsoft’s sign-in components. A Microsoft sign-in window opens for **Microsoft Graph Command Line Tools**. Select the same work account. If your organization requires approval, expand **Microsoft asking for admin approval?** in the bridge, click **Copy justification**, and paste it into Microsoft’s request. After approval, click **Connect Outlook** again.
-3. When macOS asks for Calendar permission, choose **Allow Full Access**. The bridge uses that permission to maintain its own calendar. Click **Open Apple Calendar**, show the sidebar with **View → Show Calendar List**, and select **Outlook (On My Mac)** under **On My Mac**. Check a familiar upcoming appointment against Outlook.
+1. Open the download and drag **Outlook Calendar Bridge** onto **Applications** in the same window. Open the app from Applications. The disk image includes a **Start Here** guide.
+2. Enter your primary work email and click **Connect Outlook**. The bridge sets up Microsoft’s sign-in components automatically. In your browser, Microsoft calls the app **Microsoft Graph Command Line Tools** and lists **Microsoft Corporation** as the publisher. Sign in with the same work account. The initial connection reads your calendar.
+3. When macOS asks about Calendars, choose **Allow Full Access** so the bridge can update its own local calendar. When **View-only sync is on** appears, click **Open Apple Calendar**. Look for **Outlook (On My Mac)** in the sidebar. Choose **View → Show Calendar List** if the sidebar is hidden.
+
+**If macOS cannot verify the developer**, this preview still awaits Apple notarization. After trying to open it from Applications, choose **System Settings → Privacy & Security → Open Anyway** if you trust the download. Your IT team may manage this setting on a work Mac. [Apple’s opening instructions](https://support.apple.com/en-us/102445)
+
+**If Microsoft shows Approval required**, expand **Microsoft asking for admin approval?** in the bridge. Click **Copy justification**, paste it in Microsoft’s form and select **Request approval**. When Microsoft reports that admin approval is required, the bridge opens the instructions and remembers the work email and requested permission on this Mac. After your administrator approves access, return to the bridge and use the button named in the instructions. Viewing and two-way editing have separate permissions.
 
 The calendar icon in the Mac menu bar shows the last successful sync. Use **Sync Now** there for an immediate refresh. The bridge checks every five minutes while running and keeps working when you close its window. If the bridge shows **Open at Login**, click it to enable background sync after restarting your Mac.
 

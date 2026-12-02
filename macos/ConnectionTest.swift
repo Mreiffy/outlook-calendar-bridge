@@ -11,7 +11,19 @@ enum ConnectionStep: String, CaseIterable, Identifiable {
 }
 
 struct CheckResult {
-    enum State: String { case waiting, running, passed, action, skipped }
+    enum State: String {
+        case waiting, running, passed, action, skipped
+
+        var description: String {
+            switch self {
+            case .waiting: return "Waiting"
+            case .running: return "In progress"
+            case .passed: return "Passed"
+            case .action: return "Action needed"
+            case .skipped: return "Skipped"
+            }
+        }
+    }
     let state: State
     let message: String
     init(_ state: State, _ message: String) { self.state = state; self.message = message }

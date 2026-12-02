@@ -13,6 +13,7 @@ private struct BridgeSnapshot: Decodable {
 
 private enum BridgeProcessError: LocalizedError {
     case helperUnavailable
+    case adminApprovalRequired
     case signInRequired
     case failed(String)
 
@@ -20,6 +21,8 @@ private enum BridgeProcessError: LocalizedError {
         switch self {
         case .helperUnavailable:
             return "Download Outlook Calendar Bridge again to restore its setup files."
+        case .adminApprovalRequired:
+            return "Microsoft requires approval from your Microsoft 365 administrator. Use the approval instructions in setup."
         case .signInRequired:
             return "Microsoft needs a new sign-in. Click Reconnect to resume calendar sync."
         case .failed(let message):
@@ -71,13 +74,8 @@ private struct BridgeProcess {
                     process.waitUntilExit()
                     if process.terminationStatus == 0 {
                         stream.finish()
-                    } else if ["refresh", "sync-two-way"].contains(arguments.first ?? ""),
-                              errorOutput.contains("(Sign-in") || errorOutput.contains("sign-in or calendar fetch timed out") {
-                        stream.finish(throwing: BridgeProcessError.signInRequired)
                     } else {
-                        stream.finish(throwing: BridgeProcessError.failed(
-                            failureMessage(for: arguments.first, output: errorOutput)
-                        ))
+                        stream.finish(throwing: Self.failure(for: arguments.first, output: errorOutput))
                     }
                 } catch {
                     stream.finish(throwing: error)
@@ -94,16 +92,25 @@ private struct BridgeProcess {
         return result.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private func failureMessage(for operation: String?, output: String) -> String {
+    static func failure(for operation: String?, output: String) -> BridgeProcessError {
         let message = output.lowercased()
-        if message.contains("aadsts65001") || message.contains("aadsts90094")
-            || message.contains("admin approval") || message.contains("consent_required") {
-            let scope = operation == "enable-two-way" ? "Calendars.ReadWrite" : "calendar access"
-            return "Your Microsoft 365 admin needs to approve \(scope) for Microsoft Graph Command Line Tools. Retry after approval."
+        if message.contains("aadsts90094") || message.contains("admin_consent_required") || message.contains("admin approval") {
+            return .adminApprovalRequired
         }
         if message.contains("aadsts53003") {
-            return "Your organization blocked this sign-in. Ask your Microsoft 365 admin whether Microsoft Graph PowerShell sign-in is allowed."
+            return .failed("Your organization blocked sign-in to Microsoft Graph Command Line Tools. Contact your Microsoft 365 administrator.")
         }
+        if ["refresh", "sync-two-way"].contains(operation ?? ""),
+           message.contains("(sign-in") || message.contains("sign-in or calendar fetch timed out") {
+            return .signInRequired
+        }
+        if message.contains("aadsts65001") || message.contains("consent_required") {
+            return .failed("Microsoft needs your consent. Sign in again with your work account. If Microsoft shows Approval required, use the approval instructions below.")
+        }
+        return .failed(failureMessage(for: operation, message: message))
+    }
+
+    private static func failureMessage(for operation: String?, message: String) -> String {
         if message.contains("different outlook account") || message.contains("account mismatch") {
             return "Enter the primary email address for your Outlook calendar, then choose that same account in Microsoft sign-in."
         }
@@ -136,7 +143,7 @@ private struct BridgeProcess {
 @MainActor
 private final class BridgeModel: ObservableObject {
     enum CalendarHelp { case privacy, localCalendar }
-    enum Approval: Equatable {
+    enum Approval: String, Codable {
         case view, edit
 
         var justification: String {
@@ -147,11 +154,21 @@ private final class BridgeModel: ObservableObject {
         }
     }
 
+    private struct ApprovalReminder: Codable {
+        let email: String
+        let scope: Approval
+
+        func matches(_ address: String) -> Bool {
+            email.caseInsensitiveCompare(address.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame
+        }
+    }
+
     @Published var email = ""
     @Published var notice: String?
     @Published var error: String?
     @Published private(set) var connected = false
     @Published private(set) var twoWay = false
+    @Published private(set) var twoWayError: String?
     @Published private(set) var issues: [SyncIssue] = []
     @Published private(set) var meetings: [OutlookSnapshot.Event] = []
     @Published private(set) var syncMessage: String?
@@ -161,10 +178,50 @@ private final class BridgeModel: ObservableObject {
     @Published private(set) var loginEnabled = SMAppService.mainApp.status == .enabled
     @Published private(set) var calendarHelp: CalendarHelp?
     @Published private(set) var requestedApproval: Approval?
+    @Published private var approvalReminder: ApprovalReminder?
     @Published private(set) var checks: [ConnectionStep: CheckResult] = [:]
     @Published private(set) var pendingProbe: ConnectionProbe?
     @Published private(set) var lastTestDate = UserDefaults.standard.dictionary(forKey: "lastConnectionTest")?["date"] as? Date
     private var launchTestWindow = ProcessInfo.processInfo.arguments.contains("--test-connection")
+    private let approvalKey = "microsoftCalendarApproval"
+    let runningFromInstaller: Bool
+
+    init() {
+        let bundle = Bundle.main.bundleURL
+        let readOnly = try? bundle.resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly
+        runningFromInstaller = Self.isInstallerLocation(bundle, readOnly: readOnly)
+        if let data = UserDefaults.standard.data(forKey: approvalKey),
+           let saved = try? JSONDecoder().decode(ApprovalReminder.self, from: data) {
+            approvalReminder = saved
+            email = saved.email
+        }
+    }
+
+    static func isInstallerLocation(_ bundle: URL, readOnly: Bool?) -> Bool {
+        bundle.pathComponents.contains("AppTranslocation") || (bundle.path.hasPrefix("/Volumes/") && readOnly != false)
+    }
+
+    var requiredApproval: Approval? {
+        guard let saved = approvalReminder, saved.matches(email) else { return nil }
+        return saved.scope
+    }
+
+    var needsReconnect: Bool {
+        connected && (waitingForSignIn || requiredApproval == (twoWay ? .edit : .view))
+    }
+
+    var approvalHelp: Approval? {
+        if let requestedApproval { return requestedApproval }
+        if let requiredApproval { return requiredApproval }
+        if !connected { return .view }
+        return calendar != nil && !twoWay ? .edit : nil
+    }
+
+    func retryButton(for approval: Approval) -> String {
+        guard connected else { return "Connect Outlook" }
+        if approval == .edit && !twoWay { return calendar == nil ? "Enable Calendar Sync" : "Enable Two-Way Sync" }
+        return "Reconnect…"
+    }
 
     func takeLaunchTestWindow() -> Bool {
         defer { launchTestWindow = false }
@@ -173,9 +230,20 @@ private final class BridgeModel: ObservableObject {
 
     var statusTitle: String {
         if error != nil { return "Sync needs attention" }
+        if requiredApproval == .view || (requiredApproval == .edit && twoWay) { return "Microsoft needs admin approval" }
         if !issues.isEmpty { return "Calendar changes need review" }
-        if calendar != nil { return twoWay ? "Two-way sync is on" : "Outlook is connected" }
+        if calendar != nil { return twoWay ? "Two-way sync is on" : "View-only sync is on" }
         return connected ? "Finish Apple Calendar setup" : "Connect your Outlook calendar"
+    }
+
+    var checkTitle: String {
+        if checks.values.contains(where: { $0.state == .running }) { return "Testing your connection…" }
+        if checks.values.contains(where: { $0.state == .action }) { return "Your connection needs attention" }
+        guard checks[.microsoft]?.state == .passed, checks[.calendar]?.state == .passed,
+              checks[.incoming]?.state == .passed else { return "Test My Connection" }
+        if checks[.outgoing]?.state == .passed && checks[.cleanup]?.state == .passed { return "Two-way sync is working" }
+        if checks[.outgoing]?.state == .skipped && checks[.cleanup]?.state == .skipped { return "View-only sync is working" }
+        return "Test My Connection"
     }
 
     private let process = BridgeProcess()
@@ -184,34 +252,39 @@ private final class BridgeModel: ObservableObject {
     private let legacyKey = "retiredLocalSubscription"
 
     func start() async {
-        guard refreshLoop == nil else { return }
+        guard !runningFromInstaller, refreshLoop == nil else { return }
         refreshLoop = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(300)) } catch { return }
                 if let self, self.calendar != nil, !self.waitingForSignIn { await self.refresh() }
             }
         }
-        if ProcessInfo.processInfo.arguments.contains("--test-connection") {
+        let arguments = ProcessInfo.processInfo.arguments
+        let runTest = arguments.contains("--test-connection")
+        let finishSetup = arguments.contains("--finish-setup")
+        if runTest && !finishSetup {
             await testConnection()
             return
         }
         do {
             try await loadAccount()
             calendar = mirror.summary
-            if connected && !mirror.hasAccess && (twoWay || ProcessInfo.processInfo.arguments.contains("--finish-setup")) {
+            if connected && !mirror.hasAccess && (twoWay || finishSetup || mirror.awaitingPermissionForLinkedCalendar) {
+                notice = "Choose Allow Full Access in the macOS Calendar prompt…"
+                defer { notice = nil }
                 try await mirror.requestAccess()
             }
-            if connected && mirror.hasAccess { await refresh() }
+            if !runTest && connected && mirror.hasAccess { await refresh() }
         } catch {
             report(error)
         }
+        if runTest { await testConnection() }
     }
 
     func connect() async {
         guard notice == nil else { return }
         error = nil
-        let bundlePath = Bundle.main.bundleURL.path
-        if bundlePath.hasPrefix("/Volumes/") || bundlePath.contains("/AppTranslocation/") {
+        if runningFromInstaller {
             error = "Move Outlook Calendar Bridge into Applications, then open it again."
             return
         }
@@ -221,12 +294,16 @@ private final class BridgeModel: ObservableObject {
             return
         }
         notice = "Preparing Microsoft sign-in components…"
-        defer { notice = nil }
+        defer {
+            notice = nil
+            requestedApproval = nil
+        }
         do {
             _ = try await process.output(["install"])
             requestedApproval = twoWay ? .edit : .view
-            notice = "Sign in with your work account in the Microsoft window…"
+            notice = "Finish signing in to Microsoft Graph Command Line Tools in your browser…"
             _ = try await process.output(["connect", "--account", address])
+            authorized(twoWay ? .edit : .view)
             requestedApproval = nil
             try await loadAccount()
             notice = "Waiting for Calendar access…"
@@ -255,11 +332,16 @@ private final class BridgeModel: ObservableObject {
     func enableTwoWay() async {
         guard notice == nil else { return }
         error = nil
+        twoWayError = nil
         requestedApproval = .edit
-        notice = "Approve calendar read and write access in Microsoft sign-in…"
-        defer { notice = nil }
+        notice = "Allow Microsoft Graph Command Line Tools to edit your Outlook calendar…"
+        defer {
+            notice = nil
+            requestedApproval = nil
+        }
         do {
             _ = try await process.output(["enable-two-way"])
+            authorized(.edit)
             requestedApproval = nil
             try await loadAccount()
             notice = "Waiting for Calendar access…"
@@ -310,10 +392,11 @@ private final class BridgeModel: ObservableObject {
         pendingProbe = state.probe
         if let account = state.account {
             email = account
+            if let saved = approvalReminder, !saved.matches(account) { clearApproval() }
             accountKey = state.accountKey ?? ""
             twoWay = state.twoWay == true
             connected = true
-        } else if state.error != nil {
+        } else if state.error != nil && requiredApproval == nil {
             error = "Outlook is waiting to connect. Sign in to try again."
         }
     }
@@ -324,6 +407,7 @@ private final class BridgeModel: ObservableObject {
             notice = "Syncing Apple Calendar and Outlook…"
             let capture = try mirror.capture(account: accountKey, decision: decision)
             _ = try await process.output(["sync-two-way"])
+            authorized(.edit)
             let result = try mirror.finish(capture)
             calendar = result.summary
             meetings = result.meetings
@@ -336,7 +420,19 @@ private final class BridgeModel: ObservableObject {
         }
         notice = "Refreshing Outlook…"
         _ = try await process.output(["refresh"])
+        authorized(.view)
         try await applyCalendar()
+    }
+
+    private func authorized(_ scope: Approval) {
+        if scope == .edit || !twoWay { waitingForSignIn = false }
+        guard let requiredApproval, requiredApproval == .view || scope == .edit else { return }
+        clearApproval()
+    }
+
+    private func clearApproval() {
+        approvalReminder = nil
+        UserDefaults.standard.removeObject(forKey: approvalKey)
     }
 
     private func applyCalendar() async throws {
@@ -353,6 +449,19 @@ private final class BridgeModel: ObservableObject {
 
     private func report(_ error: Error) {
         calendarHelp = nil
+        if let failure = error as? BridgeProcessError, case .adminApprovalRequired = failure, !email.isEmpty {
+            let scope = requestedApproval ?? (twoWay ? .edit : .view)
+            let reminder = ApprovalReminder(email: email.trimmingCharacters(in: .whitespacesAndNewlines), scope: scope)
+            if let encoded = try? JSONEncoder().encode(reminder) { UserDefaults.standard.set(encoded, forKey: approvalKey) }
+            approvalReminder = reminder
+            waitingForSignIn = connected && scope == (twoWay ? .edit : .view)
+            self.error = nil
+            return
+        }
+        if requestedApproval == .edit && connected && !twoWay && calendar != nil {
+            twoWayError = error.localizedDescription
+            return
+        }
         if let failure = error as? CalendarMirrorError {
             switch failure {
             case .accessRequired: calendarHelp = .privacy
@@ -413,8 +522,10 @@ private final class BridgeModel: ObservableObject {
             calendar = mirror.summary
             guard connected else { throw ConnectionCheckError("Open setup and choose Connect Outlook to sign in.") }
             _ = try await process.output(["refresh"])
+            authorized(twoWay ? .edit : .view)
             checks[.microsoft] = .init(.passed, "Microsoft confirmed access to your primary calendar.")
         } catch {
+            if let failure = error as? BridgeProcessError, case .adminApprovalRequired = failure { report(failure) }
             checks[.microsoft] = .init(.action, error.localizedDescription)
             if pendingProbe != nil { checks[.cleanup] = .init(.action, "Cleanup is pending. Reconnect and run the test again.") }
             return
@@ -496,8 +607,8 @@ private struct SetupView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(model.statusTitle)
                         .font(.title2.weight(.semibold))
-                    Text(model.calendar == nil ? "View work events in Apple Calendar on this Mac." : "Find your events under Outlook (On My Mac) in Apple Calendar.")
-                        .foregroundStyle(.secondary)
+                    Text(model.calendar == nil ? "View your work calendar in Apple Calendar on this Mac." : "Find your events under Outlook (On My Mac) in Apple Calendar.")
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
@@ -513,7 +624,7 @@ private struct SetupView: View {
                         Button("Open Apple Calendar") { model.openCalendar() }
                             .buttonStyle(.borderedProminent)
                         Button("Sync Now") { Task { await model.refresh() } }
-                        if model.error != nil {
+                        if model.error != nil || model.needsReconnect {
                             Button("Reconnect…") { Task { await model.connect() } }
                         }
                     }
@@ -528,12 +639,19 @@ private struct SetupView: View {
                     } else {
                         Button("Enable Two-Way Sync") { Task { await model.enableTwoWay() } }
                             .disabled(model.notice != nil)
-                        Text("Optional preview. Sync appointments you add, edit, or delete in Outlook (On My Mac). Microsoft will ask for calendar write access.")
-                            .font(.callout).foregroundStyle(.secondary)
+                        Text("Optional preview. To send edits back to Outlook, allow **Microsoft Graph Command Line Tools** to edit your calendar.")
+                            .font(.callout).fixedSize(horizontal: false, vertical: true)
+                        if let error = model.twoWayError {
+                            Label(error, systemImage: "exclamationmark.circle").fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     if !model.loginEnabled {
                         Button("Open at Login") { model.enableLogin() }
                     }
+                } else if model.needsReconnect {
+                    Button("Reconnect…") { Task { await model.connect() } }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.notice != nil)
                 } else {
                     Text("Choose Allow Full Access when macOS asks. The bridge uses it to update its own On My Mac calendar.")
                         .fixedSize(horizontal: false, vertical: true)
@@ -545,18 +663,20 @@ private struct SetupView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Primary Outlook work email")
                         .font(.callout.weight(.medium))
-                    TextField("you@example.com", text: $model.email)
+                    TextField(text: $model.email, prompt: Text(verbatim: "you@example.com")) {
+                        Text("Primary Outlook work email")
+                    }
                         .textFieldStyle(.roundedBorder)
                         .textContentType(.emailAddress)
                         .accessibilityLabel("Primary Outlook work email")
                         .disabled(model.notice != nil)
                 }
+                Text("In your browser, Microsoft will call this app **Microsoft Graph Command Line Tools**. The publisher is **Microsoft Corporation**. Choose the work account you entered above.")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
                 Button("Connect Outlook") { Task { await model.connect() } }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .disabled(model.notice != nil || model.email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                Text("Your first connection downloads Microsoft’s sign-in components, then opens Microsoft in your browser.")
-                    .font(.callout).foregroundStyle(.secondary)
             }
 
             if let notice = model.notice {
@@ -577,12 +697,9 @@ private struct SetupView: View {
                     Button("Open Apple Calendar") { model.openCalendar() }
                 }
             }
-            if let requested = model.requestedApproval {
-                ApprovalHelp(approval: requested)
-            } else if !model.connected {
-                ApprovalHelp(approval: .view)
-            } else if model.calendar != nil && !model.twoWay {
-                ApprovalHelp(approval: .edit)
+            if let approval = model.approvalHelp {
+                ApprovalHelp(approval: approval, required: model.requiredApproval == approval,
+                             retryButton: model.retryButton(for: approval))
             }
             ConnectionTestButton(model: model)
             if model.twoWay {
@@ -601,6 +718,28 @@ private struct SetupView: View {
         .onAppear {
             if model.takeLaunchTestWindow() { openWindow(id: "connection-test") }
         }
+    }
+}
+
+private struct InstallView: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Move the bridge to Applications").font(.title2.bold())
+            Text("In the downloaded disk image, drag **Outlook Calendar Bridge** onto **Applications**. Open the copy in Applications to connect your work calendar.")
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Return to Finder") {
+                let bundle = Bundle.main.bundleURL
+                if bundle.path.hasPrefix("/Volumes/") {
+                    NSWorkspace.shared.activateFileViewerSelecting([bundle])
+                } else if let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
+                    NSWorkspace.shared.open(downloads)
+                }
+                NSApp.terminate(nil)
+            }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut(.defaultAction)
+        }
+        .padding(24).frame(width: 465)
     }
 }
 
@@ -634,7 +773,7 @@ private struct ConnectionTestView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
-            Text("Test My Connection").font(.title2.bold())
+            Text(model.checkTitle).font(.title2.bold()).accessibilityAddTraits(.isHeader)
             if let date = model.lastTestDate, model.notice == nil {
                 Text("Last tested \(date.formatted(date: .abbreviated, time: .shortened))")
                     .font(.callout).foregroundStyle(.secondary)
@@ -646,12 +785,14 @@ private struct ConnectionTestView: View {
                     Group {
                         if result.state == .running { ProgressView().controlSize(.small) }
                         else { Image(systemName: icon).foregroundStyle(color) }
-                    }.frame(width: 18)
+                    }.frame(width: 18).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(step.rawValue).font(.headline)
-                        Text(result.message).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Text(result.message).fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(step.rawValue). \(result.state.description). \(result.message)")
             }
             HStack {
                 if model.checks[.calendar]?.state == .action {
@@ -671,21 +812,31 @@ private struct ConnectionTestView: View {
 
 private struct ApprovalHelp: View {
     let approval: BridgeModel.Approval
+    let required: Bool
+    let retryButton: String
     @State private var copied = false
+    @State private var expanded = false
 
     var body: some View {
-        DisclosureGroup("Microsoft asking for admin approval?") {
+        DisclosureGroup(isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Paste this in Microsoft’s form for Microsoft Graph Command Line Tools, then select Request approval.")
+                Text("Paste this reason in Microsoft’s form and choose **Request approval**.")
                 Text(approval.justification).textSelection(.enabled)
                 Button(copied ? "Copied" : "Copy justification") {
                     NSPasteboard.general.clearContents()
                     copied = NSPasteboard.general.setString(approval.justification, forType: .string)
                 }
+                Text("After your administrator approves access, return here and choose **\(retryButton)**.")
             }
             .font(.callout)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 4)
+        } label: {
+            Text(required ? (approval == .edit ? "Administrator approval required for calendar edits" : "Administrator approval required to view your calendar") : "Microsoft asking for admin approval?")
+                .fontWeight(required ? .semibold : .regular)
         }
+        .onAppear { if required { expanded = true } }
+        .onChange(of: required) { expanded = required }
         .onChange(of: approval) { copied = false }
     }
 }
@@ -835,14 +986,16 @@ struct OutlookCalendarBridgeApp: App {
 
     var body: some Scene {
         Window("Outlook Calendar Bridge", id: "setup") {
-            SetupView(model: delegate.model)
+            if delegate.model.runningFromInstaller { InstallView() }
+            else { SetupView(model: delegate.model) }
         }
         .windowResizability(.contentSize)
         Window("Test My Connection", id: "connection-test") {
             ConnectionTestView(model: delegate.model)
         }
         .windowResizability(.contentSize)
-        MenuBarExtra("Outlook Calendar Bridge", systemImage: "calendar.badge.clock") {
+        MenuBarExtra("Outlook Calendar Bridge", systemImage: "calendar.badge.clock",
+                     isInserted: .constant(!delegate.model.runningFromInstaller)) {
             BridgeMenu(model: delegate.model)
         }
     }

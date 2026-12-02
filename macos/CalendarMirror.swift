@@ -81,6 +81,10 @@ final class CalendarMirror {
         EKEventStore.authorizationStatus(for: .event) == .fullAccess
     }
 
+    var awaitingPermissionForLinkedCalendar: Bool {
+        binding != nil && EKEventStore.authorizationStatus(for: .event) == .notDetermined
+    }
+
     var summary: CalendarMirrorSummary? {
         guard hasAccess,
               let binding, let lastSync = binding.lastSync, let count = binding.count,
