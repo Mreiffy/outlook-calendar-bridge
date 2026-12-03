@@ -4,6 +4,8 @@ See your Microsoft 365 work or school calendar in Apple Calendar on your Mac. Th
 
 **[Download for Mac (.dmg)](https://github.com/Mreiffy/outlook-calendar-bridge/releases/download/v0.4.1/Outlook-Calendar-Bridge.dmg)** · macOS 14 or later · Apple silicon and Intel
 
+To see the same Outlook events on your phone, [connect Apple Calendar on iPhone](#connect-apple-calendar-on-iphone).
+
 ## Connect your calendar
 
 1. Open the download and drag **Outlook Calendar Bridge** onto **Applications** in the same window. Open the app from Applications. The disk image includes a **Start Here** guide.
@@ -15,6 +17,18 @@ See your Microsoft 365 work or school calendar in Apple Calendar on your Mac. Th
 **If Microsoft shows Approval required**, expand **Microsoft asking for admin approval?** in the bridge. Click **Copy justification**, paste it in Microsoft’s form and select **Request approval**. When Microsoft reports that admin approval is required, the bridge opens the instructions and remembers the work email and requested permission on this Mac. After your administrator approves access, return to the bridge and use the button named in the instructions. Viewing and two-way editing have separate permissions.
 
 The calendar icon in the Mac menu bar shows the last successful sync. Use **Sync Now** there for an immediate refresh. The bridge checks every five minutes while running and keeps working when you close its window. If the bridge shows **Open at Login**, click it to enable background sync after restarting your Mac.
+
+## Connect Apple Calendar on iPhone
+
+**Outlook (On My Mac)** lives on your Mac. On iPhone, Apple Calendar can sync directly with your Microsoft 365 work account, even while your Mac is asleep.
+
+1. On your iPhone, open **Settings → Apps → Calendar → Calendar Accounts**.
+2. If your work account is listed, tap it and turn on **Calendars**. If it is missing, tap **Add Account → Microsoft Exchange**, enter your work email, and choose **Sign In**. Turn on **Calendars** and tap **Save**. For a new account, you can leave the other services off.
+3. Open **Calendar → Calendars** and select the calendar under your work account. Look for an upcoming meeting you can see in Outlook to confirm the connection.
+
+For appointments you create on iPhone, choose your work calendar in the event’s **Calendar** field to save them to Outlook. Appointments you create in **Outlook (On My Mac)** reach your phone once two-way sync writes them back to Outlook.
+
+If Microsoft blocks sign-in or asks for admin approval, ask your IT team whether Apple Calendar on iPhone is allowed for your account. The Mac bridge has its own Microsoft permissions. [Apple’s Exchange setup guide](https://support.apple.com/en-us/105128)
 
 ## If your calendar is empty
 
