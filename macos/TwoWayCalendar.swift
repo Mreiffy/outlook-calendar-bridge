@@ -134,19 +134,22 @@ struct CalendarDates {
     }
 
     func update(_ event: EKEvent, from row: OutlookSnapshot.Event) throws {
-        let format = row.allDay ? day : utc
-        guard let start = format.date(from: row.start), let end = format.date(from: row.end), end >= start else {
+        try update(event, fields: row.values)
+    }
+
+    func update(_ event: EKEvent, fields: CalendarFields) throws {
+        let format = fields.allDay ? day : utc
+        guard let start = format.date(from: fields.start), let end = format.date(from: fields.end), end >= start else {
             throw CalendarMirrorError.invalidSnapshot
         }
-        event.title = row.title
-        event.location = row.location
-        event.isAllDay = row.allDay
-        event.timeZone = row.allDay ? nil : utc.timeZone
+        event.title = fields.title
+        event.location = fields.location
+        event.isAllDay = fields.allDay
+        event.timeZone = fields.allDay ? nil : utc.timeZone
         event.startDate = start
         event.endDate = end
-        let availability: EKEventAvailability = row.free ? .free : .busy
-        if event.calendar.supportedEventAvailabilities.contains(row.free ? .free : .busy) {
-            event.availability = availability
+        if let free = fields.free, event.calendar.supportedEventAvailabilities.contains(free ? .free : .busy) {
+            event.availability = free ? .free : .busy
         }
     }
 }

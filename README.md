@@ -36,14 +36,19 @@ If Microsoft blocks sign-in or asks for admin approval, ask your IT team whether
 2. On your iPhone, open **Calendar → Calendars → Add Calendar → Add Subscription Calendar**. Paste the ICS link and follow the prompts. Apple Calendar refreshes the subscription periodically. An old bridge address containing `127.0.0.1` works only on the Mac that hosts it. [Apple’s subscription guide](https://support.apple.com/en-us/102301)
 
 <details>
-<summary>iCloud access errors in the v0.5.0 preview</summary>
+<summary>Set up the iCloud mirror in the v0.5.0 preview</summary>
 
-The iCloud mirror in v0.5.0 build 10 is awaiting an end-to-end iPhone check. If iCloud says **Access is not permitted**, dismiss the alert. On your Mac, open **iPhone Calendar…**, choose **Busy times only** or **Event details**, then **Save** if you changed the setting.
+The iCloud mirror in v0.5.0 build 10 is awaiting an end-to-end iPhone check. It starts off. In the Mac app, open **iPhone Calendar…**, choose what your organization allows you to keep in iCloud, then click **Save**.
+
+- **Busy times only** displays occupied Outlook time as **Busy**.
+- **Event details** includes titles, times and locations. Private, personal and confidential items keep their details hidden. Both options omit guests, notes and Outlook links.
 
 1. On your iPhone, use the same Apple Account as your Mac. In **Calendar → Calendars → Add Calendar → Add Calendar**, create a private calendar under **iCloud** with the exact name shown by the bridge.
-2. When the **Bridge check** event appears on your iPhone, rename it **Ready** on the phone and tap **Done**. The bridge starts copying work events after it receives that edit. A Mac event count alone cannot confirm delivery to the phone.
+2. When the **Bridge check** event appears on your iPhone, rename it **Ready** on the phone and tap **Done**. The bridge removes this test and starts copying work events after it receives that edit. Its event count measures the copies read back on the Mac.
 
-If iCloud also refuses to create a calendar on the iPhone, check that iCloud Calendar is enabled for that Apple Account. [Apple’s iCloud Calendar setup guide](https://support.apple.com/guide/icloud/set-up-calendar-mme4d73a8727/icloud)
+If iCloud says **Access is not permitted** on the Mac, dismiss the alert and create the private calendar from your iPhone as described above. If an earlier **Outlook (iPhone)** calendar is already visible on your phone, **Test the existing Outlook (iPhone) calendar instead** runs the same check there. If iCloud also refuses to create a calendar on the iPhone, check that iCloud Calendar is enabled for that Apple Account. [Apple’s iCloud Calendar setup guide](https://support.apple.com/guide/icloud/set-up-calendar-mme4d73a8727/icloud)
+
+Keep the Mac app running to refresh this view. Use Outlook for edits and invitations from the phone. Choosing **Off → Save** removes the bridge’s copies from the current calendar. After switching calendars, **Remove Previous Bridge Copies…** lets you clean up the old copies separately.
 
 </details>
 
@@ -76,7 +81,7 @@ Click **Enable Two-Way Sync** in the bridge and sign in with the same account. Y
 
 Each person signs in to their own Microsoft account. View-only mode requests delegated `Calendars.ReadBasic`. Two-way mode requests delegated `Calendars.ReadWrite`. Your Microsoft 365 organization controls consent. Apple’s separate Calendar permission lets the app read back and update its dedicated local calendar.
 
-The bridge connects directly to Microsoft. Calendar snapshots and sync settings stay in your Mac user account. Events marked private, personal or confidential appear as **Private event** with the location hidden. The last successful copy stays visible if a refresh fails.
+The bridge connects directly to Microsoft. Calendar snapshots and sync settings stay in your Mac user account. Turning on iPhone mirroring also copies the selected event fields into your iCloud account. In detail views, private, personal and confidential events appear as **Private event** with the location hidden. The last successful copy stays visible if a refresh fails.
 
 <details>
 <summary>Build from source</summary>

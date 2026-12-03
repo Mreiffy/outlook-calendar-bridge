@@ -13,9 +13,9 @@
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.4.1</string>
+  <string>0.5.0</string>
   <key>CFBundleVersion</key>
-  <string>8</string>
+  <string>10</string>
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
   <key>LSMinimumSystemVersion</key>
@@ -23,6 +23,6 @@
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSCalendarsFullAccessUsageDescription</key>
-  <string>Allow full access so the bridge can sync Outlook events with its own local calendar, Outlook (On My Mac).</string>
+  <string>Allow the bridge to update Outlook (On My Mac) and, if you turn on iPhone viewing, its dedicated iCloud calendar.</string>
 </dict>
 </plist>
