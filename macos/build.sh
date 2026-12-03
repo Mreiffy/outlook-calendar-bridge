@@ -65,7 +65,7 @@ for slice in "${slices[@]}"; do
   /usr/bin/xcrun swiftc -O -parse-as-library -swift-version 5 -sdk "$sdk" \
     -target "$slice-apple-macosx$minimum" "$source_root/macos/OutlookCalendarBridge.swift" \
     "$source_root/macos/CalendarMirror.swift" "$source_root/macos/TwoWayCalendar.swift" \
-    "$source_root/macos/ConnectionTest.swift" \
+    "$source_root/macos/ConnectionTest.swift" "$source_root/macos/PhoneCalendar.swift" \
     -o "$work/OutlookCalendarBridge-$slice"
 done
 if [[ "$architecture" == universal2 ]]; then

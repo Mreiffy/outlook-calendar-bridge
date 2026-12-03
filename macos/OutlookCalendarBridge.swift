@@ -169,6 +169,8 @@ private final class BridgeModel: ObservableObject {
     @Published private(set) var connected = false
     @Published private(set) var twoWay = false
     @Published private(set) var twoWayError: String?
+    @Published private(set) var phone: PhoneCalendarState?
+    @Published private(set) var phoneError: String?
     @Published private(set) var issues: [SyncIssue] = []
     @Published private(set) var meetings: [OutlookSnapshot.Event] = []
     @Published private(set) var syncMessage: String?
@@ -195,6 +197,9 @@ private final class BridgeModel: ObservableObject {
             approvalReminder = saved
             email = saved.email
         }
+        do { phone = try mirror.phoneState() }
+        catch { phoneError = "The iPhone calendar settings could not be read on this Mac." }
+        if phoneError == nil { phoneError = UserDefaults.standard.string(forKey: "lastPhoneSyncError") }
     }
 
     static func isInstallerLocation(_ bundle: URL, readOnly: Bool?) -> Bool {
@@ -279,6 +284,9 @@ private final class BridgeModel: ObservableObject {
             report(error)
         }
         if runTest { await testConnection() }
+        if arguments.contains("--enable-iphone-busy"), connected {
+            updatePhone(choosing: .busy)
+        }
     }
 
     func connect() async {
@@ -355,6 +363,7 @@ private final class BridgeModel: ObservableObject {
 
     func refresh(_ decision: SyncDecision? = nil) async {
         guard notice == nil else { return }
+        if phone?.mode == .off && phone?.needsUpdate == true { updatePhone() }
         error = nil
         notice = "Refreshing Outlook…"
         defer { notice = nil }
@@ -369,6 +378,19 @@ private final class BridgeModel: ObservableObject {
     func openCalendar() {
         if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iCal") {
             NSWorkspace.shared.open(app)
+        }
+    }
+
+    func updatePhone(choosing mode: PhoneMode? = nil) {
+        do {
+            phone = try mirror.syncPhone(account: accountKey, choosing: mode)
+            phoneError = nil
+            UserDefaults.standard.removeObject(forKey: "lastPhoneSyncError")
+        } catch {
+            phone = try? mirror.phoneState()
+            phoneError = (error as? ConnectionCheckError)?.message ?? (error as? CalendarMirrorError)?.errorDescription
+                ?? "Apple Calendar could not update the iCloud copy. Check iCloud Calendar on this Mac, then try again."
+            UserDefaults.standard.set(phoneError, forKey: "lastPhoneSyncError")
         }
     }
 
@@ -416,6 +438,7 @@ private final class BridgeModel: ObservableObject {
             waitingForSignIn = false
             calendarHelp = nil
             UserDefaults.standard.removeObject(forKey: "lastSyncError")
+            updatePhone()
             return
         }
         notice = "Refreshing Outlook…"
@@ -438,6 +461,7 @@ private final class BridgeModel: ObservableObject {
     private func applyCalendar() async throws {
         notice = "Updating Apple Calendar…"
         calendar = try mirror.applySnapshot()
+        updatePhone()
         if !UserDefaults.standard.bool(forKey: legacyKey) {
             _ = try await process.output(["retire-subscription"])
             UserDefaults.standard.set(true, forKey: legacyKey)
@@ -595,6 +619,7 @@ private final class BridgeModel: ObservableObject {
 private struct SetupView: View {
     @ObservedObject var model: BridgeModel
     @State private var showMeetings = false
+    @State private var showPhone = false
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -701,6 +726,16 @@ private struct SetupView: View {
                 ApprovalHelp(approval: approval, required: model.requiredApproval == approval,
                              retryButton: model.retryButton(for: approval))
             }
+            if model.calendar != nil || model.phone != nil || model.phoneError != nil {
+                HStack {
+                    Button { showPhone = true } label: { Label("iPhone Calendar…", systemImage: "iphone") }
+                    if model.phoneError != nil {
+                        Label("Needs attention", systemImage: "exclamationmark.circle").font(.callout)
+                    } else if let phone = model.phone, phone.mode != .off {
+                        Text(phone.mode.label).font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+            }
             ConnectionTestButton(model: model)
             if model.twoWay {
                 Text("Testing briefly creates a free appointment with no guests, checks edits in both directions, then removes it.")
@@ -715,9 +750,65 @@ private struct SetupView: View {
         .frame(width: 510)
         .fixedSize(horizontal: true, vertical: true)
         .sheet(isPresented: $showMeetings) { MeetingView(model: model) }
+        .sheet(isPresented: $showPhone) { PhoneSettingsView(model: model) }
         .onAppear {
             if model.takeLaunchTestWindow() { openWindow(id: "connection-test") }
         }
+    }
+}
+
+private struct PhoneSettingsView: View {
+    @ObservedObject var model: BridgeModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var selection: PhoneMode
+
+    init(model: BridgeModel) {
+        self.model = model
+        _selection = State(initialValue: model.phone?.mode ?? .off)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            Label("View Outlook on your iPhone", systemImage: "iphone").font(.title2.weight(.semibold))
+            Text("Choose what the bridge copies into your iCloud calendar. Use the same Apple Account on your Mac and iPhone.")
+            Picker("Copy to iCloud", selection: $selection) {
+                ForEach(PhoneMode.allCases) { mode in Text(mode.label).tag(mode) }
+            }
+            .pickerStyle(.segmented)
+            switch selection {
+            case .off:
+                Text("Turning this off removes bridge-created events from its iCloud calendar.")
+            case .busy:
+                Text("Occupied time appears as **Busy**. Meeting titles and locations stay on your Mac and in Outlook.")
+            case .details:
+                Text("Meeting titles, locations and times are copied to iCloud. Events marked private in Outlook appear as **Private event**.")
+            }
+            if let phone = model.phone, phone.mode != .off {
+                if let date = phone.lastVerified, !phone.needsUpdate {
+                    Text("\(phone.items.count) events checked in the iCloud calendar on this Mac · \(date.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                if phone.calendarID != nil {
+                    Text("On iPhone, open **Calendar → Calendars** and select **Outlook (iPhone)** under **iCloud**. Use Outlook to edit events and respond to invitations.")
+                }
+            }
+            if let error = model.phoneError { Label(error, systemImage: "exclamationmark.circle") }
+            Link("How to subscribe using an Outlook ICS link", destination:
+                URL(string: "https://github.com/Mreiffy/outlook-calendar-bridge#connect-apple-calendar-on-iphone")!)
+                .font(.callout)
+            HStack {
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Spacer()
+                Button(selection == model.phone?.mode && model.phoneError != nil ? "Try Again" : "Save") {
+                    model.updatePhone(choosing: selection)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled((selection == (model.phone?.mode ?? .off) && model.phoneError == nil) ||
+                          (selection != .off && (!model.connected || model.notice != nil)))
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(24).frame(width: 460)
     }
 }
 

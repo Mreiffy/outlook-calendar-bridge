@@ -26,6 +26,7 @@ struct OutlookSnapshot: Decodable {
         }
     }
 
+    let accountKey: String?
     let windowStart: String
     let windowEnd: String
     let fetchedAt: String

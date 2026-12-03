@@ -188,7 +188,7 @@ def update_snapshot(settings, interactive=False):
         try:
             events = visible_events(settings, interactive, start, end)
             fetched_at = timestamp()
-            write_json(SNAPSHOT, {"windowStart": start, "windowEnd": end,
+            write_json(SNAPSHOT, {"accountKey": account_key(settings), "windowStart": start, "windowEnd": end,
                                   "fetchedAt": fetched_at, "events": events})
             write_json(CONFIG, settings)
             write_json(STATUS, {"attempt": attempt, "last_success": fetched_at, "events": len(events)})
@@ -422,7 +422,7 @@ def sync_two_way():
         receipts = {key: uid for key, uid in receipts.items() if entries.get(uid, {}).get("localId") != key}
         write_json(receipt_path, {"accountKey": owner, "calendarID": capture["calendarID"], "receipts": receipts})
         fetched = timestamp()
-        snapshot = {"windowStart": start, "windowEnd": end, "fetchedAt": fetched, "events": remote}
+        snapshot = {"accountKey": owner, "windowStart": start, "windowEnd": end, "fetchedAt": fetched, "events": remote}
         plan.update(ticket=capture["ticket"], calendarID=capture["calendarID"], message=message)
         write_json(STATE / "two-way-result.json", {**snapshot, "plan": plan})
         write_json(SNAPSHOT, snapshot)

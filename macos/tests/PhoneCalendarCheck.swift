@@ -1,0 +1,39 @@
+import Foundation
+
+@main
+struct PhoneCalendarCheck {
+    static func main() throws {
+        let key = String(repeating: "a", count: 64)
+        let free = String(repeating: "b", count: 64)
+        let snapshot = try JSONDecoder().decode(OutlookSnapshot.self, from: Data("""
+        {"accountKey":"sample","windowStart":"2026-12-01T00:00:00Z","windowEnd":"2026-12-31T00:00:00Z",
+         "fetchedAt":"2026-12-01T01:00:00Z","events":[
+          {"uid":"\(key)","title":"Sample roadmap","location":"Sample room","start":"20261204","end":"20261204",
+           "allDay":true,"free":false,"link":"https://example.org/meeting","meeting":true},
+          {"uid":"\(free)","title":"Sample free time","start":"20261205T100000Z","end":"20261205T103000Z","allDay":false,"free":true}]}
+        """.utf8))
+        let state = PhoneCalendarState(account: "sample", mode: .details)
+        let restored = try JSONDecoder().decode(PhoneCalendarState.self, from: JSONEncoder().encode(state))
+        precondition(restored.namespace == state.namespace)
+        let details = try PhoneProjection(snapshot, mode: .details, namespace: state.namespace)
+        let busy = try PhoneProjection(snapshot, mode: .busy, namespace: restored.namespace)
+        let off = try PhoneProjection(nil, mode: .off, namespace: restored.namespace)
+        precondition(details.rows.count == 2 && busy.rows.count == 1 && off.rows.isEmpty)
+        guard let (id, fields) = busy.rows.first else { fatalError("Missing busy appointment") }
+        precondition(fields.title == "Busy" && fields.location == nil && fields.allDay)
+        precondition(fields.start == "20261204" && fields.end == "20261205")
+        precondition(details.rows[id]?.title == "Sample roadmap" && details.rows[id]?.location == "Sample room")
+        precondition(![key, free].contains(id))
+        let marker = busy.marker(for: id)
+        precondition(PhoneProjection.key(marker, namespace: state.namespace) == id)
+        precondition(PhoneProjection.key(marker, namespace: UUID()) == nil)
+        precondition(PhoneProjection.key(URL(string: "https://example.org/personal"), namespace: state.namespace) == nil)
+        let nextAccount = try PhoneProjection(snapshot, mode: .details, namespace: UUID())
+        precondition(Set(nextAccount.rows.keys).isDisjoint(with: details.rows.keys))
+        let encoded = String(decoding: try JSONEncoder().encode(busy.rows), as: UTF8.self)
+        for privateValue in ["roadmap", "Sample", "example.org", "meeting", key, free] {
+            precondition(!encoded.contains(privateValue))
+        }
+        print("Phone privacy, mode changes, all-day dates, and calendar ownership checks passed.")
+    }
+}
