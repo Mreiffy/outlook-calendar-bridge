@@ -20,13 +20,16 @@ The calendar icon in the Mac menu bar shows the last successful sync. Use **Sync
 
 ## Connect Apple Calendar on iPhone
 
-**To show the bridge calendar on iPhone**, open **iPhone Calendar…** in the Mac app. Choose **Busy times only** or **Event details**, then **Save**. This creates a separate calendar named **Outlook (iPhone)** in your Mac’s iCloud account. Choose the information your organization allows in iCloud. The option starts off.
+**To show the bridge calendar on iPhone**, open **iPhone Calendar…** in the Mac app. Choose **Busy times only** or **Event details**, then **Save**. Choose the information your organization allows in iCloud. The option starts off.
 
 - **Busy times only** shows occupied Outlook time as **Busy**. Appointments marked free are omitted.
 - **Event details** includes titles, times and locations. Private, personal and confidential events keep their details hidden. Both modes omit guests, notes and Outlook links.
-- On the iPhone, enable iCloud Calendar for the same Apple Account under **Settings → your name → iCloud → See All → iCloud Calendar**. Open **Calendar → Calendars** and select **Outlook (iPhone)** under **iCloud**. Check an upcoming appointment to verify it arrived. [Apple’s iCloud Calendar guide](https://support.apple.com/guide/icloud/set-up-calendar-mme4d73a8727/icloud)
+- On the iPhone, enable iCloud Calendar for the same Apple Account as your Mac. In **Calendar → Calendars → Add Calendar → Add Calendar**, create a new private calendar under **iCloud** using the exact setup name shown by the bridge. [Apple’s iCloud Calendar guide](https://support.apple.com/guide/icloud/set-up-calendar-mme4d73a8727/icloud)
+- The bridge puts one five-minute, guest-free test appointment in that calendar. Open the **Bridge check** appointment on your iPhone, change its title to **Ready**, and tap **Done**. When that edit reaches the Mac, the bridge removes the test and starts copying work events. If an earlier preview’s **Outlook (iPhone)** calendar is already visible on your phone, the **Test the existing Outlook (iPhone) calendar instead** button runs the same check there.
 
-The Mac updates the iCloud copy while the bridge is running. Its status shows how many events Apple Calendar confirmed on the Mac. Use Outlook for edits and invitations from the phone. On the Mac, you can hide **Outlook (iPhone)** in the Calendar sidebar if you already display **Outlook (On My Mac)**. Choosing **Off → Save** removes the copies the bridge manages inside its iCloud calendar.
+The Mac updates the iCloud copy while the bridge is running. The count in the app measures copies read back on the Mac. Use Outlook for edits and invitations from the phone. You can hide the phone calendar in the Mac sidebar if you already display **Outlook (On My Mac)**. **Off → Save** removes the copies managed in the current calendar. After replacing a failed destination, **Remove Previous Bridge Copies…** can clean up the older calendar separately.
+
+**If Calendar says access is not permitted**, dismiss the alert. iCloud can reject a calendar after Apple Calendar has cached it on the Mac. Create the private calendar from the iPhone as described above. If iCloud also denies creation on the phone, check the Apple Account shown in iCloud settings and resolve its calendar access with Apple or your organization's administrator.
 
 **To connect iPhone directly to Microsoft 365**, use the steps below. This also supports editing work events on the phone and works while your Mac is asleep.
 

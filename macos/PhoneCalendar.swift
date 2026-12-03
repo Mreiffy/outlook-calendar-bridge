@@ -39,6 +39,13 @@ struct PhoneCalendarState: Codable {
     var items: [String: String] = [:]
     var lastVerified: Date?
     var needsUpdate = true
+    var deviceConfirmedAt: Date?
+    var displayTitle: String?
+    var pairing: PhonePairing?
+    var previous: [PreviousPhoneDestination]?
+
+    var setupName: String { "Outlook Bridge " + namespace.uuidString.prefix(6) }
+    var awaitingDevice: Bool { mode != .off && deviceConfirmedAt == nil }
 
     init(account: String, mode: PhoneMode) {
         self.account = account
@@ -47,7 +54,7 @@ struct PhoneCalendarState: Codable {
     }
 }
 
-private func phoneProblem(_ message: String) -> ConnectionCheckError { ConnectionCheckError(message) }
+func phoneProblem(_ message: String) -> ConnectionCheckError { ConnectionCheckError(message) }
 
 @MainActor
 extension CalendarMirror {
@@ -63,46 +70,29 @@ extension CalendarMirror {
         return try JSONDecoder().decode(PhoneCalendarState.self, from: Data(contentsOf: path))
     }
 
-    private func savePhoneState(_ state: PhoneCalendarState) throws {
+    func savePhoneState(_ state: PhoneCalendarState) throws {
         let path = try phoneStateURL()
         try JSONEncoder().encode(state).write(to: path, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
     }
 
-    private func iCloudSource(_ source: EKSource) -> Bool {
+    func iCloudSource(_ source: EKSource) -> Bool {
         !source.isDelegate && (source.sourceType == .mobileMe ||
             (source.sourceType == .calDAV && source.title.caseInsensitiveCompare("iCloud") == .orderedSame))
     }
 
-    private func phoneDestination(_ state: inout PhoneCalendarState) throws -> EKCalendar {
+    func phoneDestination(id: String?, sourceID: String?) throws -> EKCalendar {
         guard hasAccess else { throw CalendarMirrorError.accessRequired }
-        let sources = store.sources.filter(iCloudSource)
-        if let id = state.calendarID {
-            guard let calendar = store.calendar(withIdentifier: id), calendar.source?.sourceIdentifier == state.sourceID,
-                  let source = calendar.source, iCloudSource(source), calendar.allowsContentModifications,
-                  !calendar.isSubscribed else {
-                throw phoneProblem("The linked iCloud calendar is unavailable. Check iCloud Calendar on this Mac, then try again.")
-            }
-            return calendar
+        guard let id, let calendar = store.calendar(withIdentifier: id), let source = calendar.source,
+              source.sourceIdentifier == sourceID, iCloudSource(source),
+              calendar.allowsContentModifications, !calendar.isSubscribed else {
+            throw phoneProblem("The linked iCloud calendar is unavailable or read-only. Check the calendar in iCloud and on this Mac.")
         }
-        guard state.mode != .off else { throw phoneProblem("iPhone viewing is off.") }
-        let candidates = sources.filter { state.sourceID == nil || $0.sourceIdentifier == state.sourceID }
-        guard candidates.count == 1, let source = candidates.first else {
-            throw phoneProblem("Open System Settings → Apple Account → iCloud and turn on iCloud Calendar. The bridge needs one identifiable iCloud account on this Mac.")
-        }
-        // Always create a separate calendar. A matching title can belong to someone else.
-        let calendar = EKCalendar(for: .event, eventStore: store)
-        calendar.source = source
-        calendar.title = PhoneCalendarState.title
-        try store.saveCalendar(calendar, commit: true)
-        state.sourceID = source.sourceIdentifier
-        state.calendarID = calendar.calendarIdentifier
-        try savePhoneState(state)
         return calendar
     }
 
     // Persist consent before EventKit work. A failed downgrade or removal must never resume the previous detail level.
-    func syncPhone(account: String, choosing mode: PhoneMode? = nil) throws -> PhoneCalendarState? {
+    func syncPhone(account: String, choosing mode: PhoneMode? = nil, action: PhoneAction = .check) throws -> PhoneCalendarState? {
         if mode == nil, try phoneState() == nil { return nil }
         let lockURL = try phoneStateURL().deletingLastPathComponent().appendingPathComponent("iphone-calendar.lock")
         let fd = open(lockURL.path, O_RDWR | O_CREAT, S_IRUSR | S_IWUSR)
@@ -116,7 +106,9 @@ extension CalendarMirror {
         if let saved, saved.account == account || mode == .off || (mode == nil && saved.mode == .off) {
             state = saved
         } else {
-            guard let mode, mode != .off, !account.isEmpty, saved == nil || (saved?.mode == .off && saved?.needsUpdate == false) else {
+            let released = saved.map { $0.mode == .off && !$0.needsUpdate && $0.items.isEmpty &&
+                ($0.previous ?? []).isEmpty && $0.pairing == nil } ?? true
+            guard let mode, mode != .off, !account.isEmpty, released else {
                 throw phoneProblem("The Outlook account changed. Turn off the previous iPhone calendar before connecting another account.")
             }
             state = PhoneCalendarState(account: account, mode: mode)
@@ -127,6 +119,15 @@ extension CalendarMirror {
             state.lastVerified = nil
             try savePhoneState(state)
         }
+        if action == .removePrevious {
+            try removePreviousPhoneCopies(&state)
+            return state
+        }
+        if state.mode == .off, let pairing = state.pairing {
+            try removePhoneCheck(pairing)
+            state.pairing = nil
+            try savePhoneState(state)
+        }
         if state.mode == .off && !state.needsUpdate { return state }
         if state.mode == .off && state.calendarID == nil {
             state.needsUpdate = false
@@ -134,12 +135,22 @@ extension CalendarMirror {
             return state
         }
 
+        if state.awaitingDevice {
+            if !state.needsUpdate || state.lastVerified != nil {
+                state.needsUpdate = true
+                state.lastVerified = nil
+                try savePhoneState(state)
+            }
+            guard hasAccess else { throw CalendarMirrorError.accessRequired }
+            try advancePhoneSetup(&state, action: action)
+            if state.awaitingDevice { return state }
+        }
         let snapshot = state.mode == .off ? nil : try latestSnapshot()
         guard snapshot == nil || (!account.isEmpty && snapshot?.accountKey == account && state.account == account) else {
             throw phoneProblem("Refresh Outlook for this work account before syncing to iCloud.")
         }
         store.reset()
-        let calendar = try phoneDestination(&state)
+        let calendar = try phoneDestination(id: state.calendarID, sourceID: state.sourceID)
         let projection = try PhoneProjection(snapshot, mode: state.mode, namespace: state.namespace)
         let windows = Set([state.window, state.pendingWindow, projection.window].compactMap { $0 })
         if projection.window != nil && state.pendingWindow != projection.window {
@@ -181,7 +192,7 @@ extension CalendarMirror {
             throw error
         }
         store.reset()
-        let confirmedCalendar = try phoneDestination(&state)
+        let confirmedCalendar = try phoneDestination(id: state.calendarID, sourceID: state.sourceID)
         let actual = try phoneItems(in: confirmedCalendar, state: state, windows: windows)
         let matches = actual.count == projection.rows.count && projection.rows.allSatisfy { key, fields in
             guard let group = actual[key], group.count == 1, let event = group.first else { return false }
@@ -193,9 +204,33 @@ extension CalendarMirror {
         state.window = projection.window
         state.pendingWindow = nil
         state.lastVerified = Date()
+        state.displayTitle = confirmedCalendar.title
         state.needsUpdate = false
         try savePhoneState(state)
         return state
+    }
+
+    private func removePreviousPhoneCopies(_ state: inout PhoneCalendarState) throws {
+        while let old = state.previous?.first {
+            store.reset()
+            let calendar = try phoneDestination(id: old.calendarID, sourceID: old.sourceID)
+            guard old.calendarID != state.calendarID else { throw CalendarMirrorError.invalidSnapshot }
+            var prior = state
+            prior.items = old.items
+            let windows = Set([old.window, old.pendingWindow].compactMap { $0 })
+            do {
+                let owned = try phoneItems(in: calendar, state: prior, windows: windows)
+                for event in owned.values.joined() { try store.remove(event, span: .thisEvent, commit: false) }
+                if !owned.isEmpty { try store.commit() }
+            } catch { store.reset(); throw error }
+            store.reset()
+            let check = try phoneDestination(id: old.calendarID, sourceID: old.sourceID)
+            guard try phoneItems(in: check, state: prior, windows: windows).isEmpty else {
+                throw phoneProblem("The previous calendar still contains bridge copies. Check its iCloud access and try again.")
+            }
+            state.previous?.removeFirst()
+            try savePhoneState(state)
+        }
     }
 
     private func phoneItems(in calendar: EKCalendar, state: PhoneCalendarState,

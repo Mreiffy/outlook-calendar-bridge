@@ -34,6 +34,27 @@ struct PhoneCalendarCheck {
         for privateValue in ["roadmap", "Sample", "example.org", "meeting", key, free] {
             precondition(!encoded.contains(privateValue))
         }
-        print("Phone privacy, mode changes, all-day dates, and calendar ownership checks passed.")
+        var old = state
+        old.lastVerified = Date()
+        old.needsUpdate = false
+        old.calendarID = "mac-cached-calendar"
+        old.sourceID = "icloud"
+        old.items = ["sample-marker": "sample-copy"]
+        var v9 = try JSONSerialization.jsonObject(with: JSONEncoder().encode(old)) as! [String: Any]
+        for key in ["deviceConfirmedAt", "displayTitle", "pairing", "previous"] { v9.removeValue(forKey: key) }
+        let legacy = try JSONDecoder().decode(PhoneCalendarState.self, from: JSONSerialization.data(withJSONObject: v9))
+        precondition(legacy.awaitingDevice && legacy.setupName == old.setupName)
+        precondition(PreviousPhoneDestination(legacy)?.items == old.items)
+        var check = PhonePairing(calendarID: "from-phone", sourceID: "icloud")
+        precondition(check.nextStep(observedTitle: nil, retry: false) == .sendTest)
+        check.submitted = true
+        precondition(check.nextStep(observedTitle: check.title, retry: false) == .wait)
+        precondition(check.nextStep(observedTitle: nil, retry: false) == .wait)
+        precondition(check.nextStep(observedTitle: nil, retry: true) == .sendTest)
+        precondition(check.nextStep(observedTitle: "Ready", retry: false) == .acknowledge)
+        check.confirmed = Date()
+        let resumed = try JSONDecoder().decode(PhonePairing.self, from: JSONEncoder().encode(check))
+        precondition(resumed.nextStep(observedTitle: nil, retry: false) == .finish)
+        print("Phone permissions, privacy, legacy migration, server rejection, and confirmation checks passed.")
     }
 }

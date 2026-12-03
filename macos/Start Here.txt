@@ -11,8 +11,10 @@ Install Outlook Calendar Bridge
 
 To show events on your iPhone, choose iPhone Calendar in the Mac app.
 Select Busy times only or Event details and click Save. In Calendar on
-the iPhone, tap Calendars and select Outlook (iPhone) under iCloud.
-Use the same Apple Account with iCloud Calendar enabled on both devices.
+the iPhone, create a new private iCloud calendar with the name shown in
+the bridge. Rename its Bridge check appointment to Ready on your iPhone.
+Work events start syncing after the Mac receives that edit. Use the same
+Apple Account with iCloud Calendar enabled on both devices.
 
 If macOS says it cannot verify the developer
 
