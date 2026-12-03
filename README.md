@@ -2,7 +2,7 @@
 
 See your Microsoft 365 work or school calendar in Apple Calendar on your Mac. The bridge adds a calendar called **Outlook (On My Mac)** and keeps it up to date while the app is running.
 
-**[Download for Mac (.dmg)](https://github.com/Mreiffy/outlook-calendar-bridge/releases/download/v0.4.1/Outlook-Calendar-Bridge.dmg)** · macOS 14 or later · Apple silicon and Intel
+**[Download v0.4.1 for Mac (.dmg)](https://github.com/Mreiffy/outlook-calendar-bridge/releases/download/v0.4.1/Outlook-Calendar-Bridge.dmg)** · macOS 14 or later · Apple silicon and Intel
 
 To see the same Outlook events on your phone, [connect Apple Calendar on iPhone](#connect-apple-calendar-on-iphone).
 
@@ -20,7 +20,7 @@ The calendar icon in the Mac menu bar shows the last successful sync. Use **Sync
 
 ## Connect Apple Calendar on iPhone
 
-**Outlook (On My Mac)** lives on your Mac. On iPhone, Apple Calendar can sync directly with your Microsoft 365 work account, even while your Mac is asleep.
+**Outlook (On My Mac)** lives on your Mac. To edit work events and respond to invitations from your iPhone, connect Apple Calendar directly to Microsoft 365. This works while your Mac is asleep.
 
 1. On your iPhone, open **Settings → Apps → Calendar → Calendar Accounts**.
 2. If your work account is listed, tap it and turn on **Calendars**. If it is missing, tap **Add Account → Microsoft Exchange**, enter your work email, and choose **Sign In**. Turn on **Calendars** and tap **Save**. For a new account, you can leave the other services off.
@@ -29,6 +29,23 @@ The calendar icon in the Mac menu bar shows the last successful sync. Use **Sync
 For appointments you create on iPhone, choose your work calendar in the event’s **Calendar** field to save them to Outlook. Appointments you create in **Outlook (On My Mac)** reach your phone once two-way sync writes them back to Outlook.
 
 If Microsoft blocks sign-in or asks for admin approval, ask your IT team whether Apple Calendar on iPhone is allowed for your account. The Mac bridge has its own Microsoft permissions. [Apple’s Exchange setup guide](https://support.apple.com/en-us/105128)
+
+### Subscribe on iPhone for a read-only view
+
+1. If your organization allows calendar publishing, open Outlook on the web and go to **Settings → Calendar → Shared calendars → Publish a calendar**. Choose your calendar and the amount of detail to share, select **Publish**, and copy the **ICS** link. Anyone with that link can read the details you publish. [Microsoft’s calendar sharing guide](https://support.microsoft.com/en-us/outlook/share-your-calendar-in-outlook-on-the-web)
+2. On your iPhone, open **Calendar → Calendars → Add Calendar → Add Subscription Calendar**. Paste the ICS link and follow the prompts. Apple Calendar refreshes the subscription periodically. An old bridge address containing `127.0.0.1` works only on the Mac that hosts it. [Apple’s subscription guide](https://support.apple.com/en-us/102301)
+
+<details>
+<summary>iCloud access errors in the v0.5.0 preview</summary>
+
+The iCloud mirror in v0.5.0 build 10 is awaiting an end-to-end iPhone check. If iCloud says **Access is not permitted**, dismiss the alert. On your Mac, open **iPhone Calendar…**, choose **Busy times only** or **Event details**, then **Save** if you changed the setting.
+
+1. On your iPhone, use the same Apple Account as your Mac. In **Calendar → Calendars → Add Calendar → Add Calendar**, create a private calendar under **iCloud** with the exact name shown by the bridge.
+2. When the **Bridge check** event appears on your iPhone, rename it **Ready** on the phone and tap **Done**. The bridge starts copying work events after it receives that edit. A Mac event count alone cannot confirm delivery to the phone.
+
+If iCloud also refuses to create a calendar on the iPhone, check that iCloud Calendar is enabled for that Apple Account. [Apple’s iCloud Calendar setup guide](https://support.apple.com/guide/icloud/set-up-calendar-mme4d73a8727/icloud)
+
+</details>
 
 ## If your calendar is empty
 
