@@ -1,7 +1,7 @@
 import EventKit
 import Foundation
 
-enum PhoneAction { case check, retryTest, testExisting, removePrevious }
+enum PhoneAction { case check, retryTest, removePrevious }
 
 struct PreviousPhoneDestination: Codable {
     let calendarID: String
@@ -9,6 +9,7 @@ struct PreviousPhoneDestination: Codable {
     let window: DateInterval?
     let pendingWindow: DateInterval?
     let items: [String: String]
+    let pendingTest: PhonePairing?
 
     init?(_ state: PhoneCalendarState) {
         guard let calendarID = state.calendarID, let sourceID = state.sourceID else { return nil }
@@ -17,6 +18,30 @@ struct PreviousPhoneDestination: Codable {
         self.window = state.window
         self.pendingWindow = state.pendingWindow
         self.items = state.items
+        self.pendingTest = state.pairing.flatMap { test in
+            test.calendarID == calendarID && test.sourceID == sourceID ? test : nil
+        }
+    }
+}
+
+extension PhoneCalendarState {
+    // Builds 9 and 10 could retain a locally accepted calendar after iCloud rejected its creation.
+    mutating func archiveUnconfirmedCalendar() -> Bool {
+        guard awaitingDevice, let old = PreviousPhoneDestination(self) else { return false }
+        if let test = old.pendingTest {
+            guard test.confirmed == nil else { return false }
+            pairing = nil
+        }
+        previous = (previous ?? []) + [old]
+        calendarID = nil
+        displayTitle = nil
+        items = [:]
+        window = nil
+        pendingWindow = nil
+        lastVerified = nil
+        needsUpdate = true
+        // Keep sourceID pinned so a similarly named calendar on another account cannot take over.
+        return true
     }
 }
 
@@ -59,11 +84,6 @@ extension CalendarMirror {
     // A new dedicated calendar must arrive from the phone and the test must come back with the user's edit.
     func advancePhoneSetup(_ state: inout PhoneCalendarState, action: PhoneAction) throws {
         store.reset()
-        if action == .testExisting, state.pairing == nil, !state.items.isEmpty {
-            let existing = try phoneDestination(id: state.calendarID, sourceID: state.sourceID)
-            state.pairing = PhonePairing(calendarID: existing.calendarIdentifier, sourceID: existing.source.sourceIdentifier)
-            try savePhoneState(state)
-        }
         if state.pairing == nil {
             let sources = store.sources.filter { iCloudSource($0) && ($0.sourceIdentifier == state.sourceID || state.sourceID == nil) }
             guard sources.count == 1, let source = sources.first else {
@@ -74,7 +94,8 @@ extension CalendarMirror {
             }
             guard !candidates.isEmpty else { return }
             guard candidates.count == 1, let candidate = candidates.first, candidate.allowsContentModifications,
-                  !candidate.isSubscribed, candidate.calendarIdentifier != state.calendarID else {
+                  !candidate.isSubscribed,
+                  !(state.previous ?? []).contains(where: { $0.calendarID == candidate.calendarIdentifier }) else {
                 throw phoneProblem("Create one new private, writable iCloud calendar with the setup name shown here.")
             }
             let now = Date()
@@ -87,6 +108,10 @@ extension CalendarMirror {
             try savePhoneState(state)
         }
         guard var check = state.pairing else { return }
+        guard state.sourceID == nil || state.sourceID == check.sourceID,
+              !(state.previous ?? []).contains(where: { $0.calendarID == check.calendarID }) else {
+            throw phoneProblem("The iPhone test belongs to a previous calendar. Check your iPhone calendar settings.")
+        }
         let calendar = try phoneDestination(id: check.calendarID, sourceID: check.sourceID)
         let existing = try phoneCheckEvent(check, in: calendar)
         switch check.nextStep(observedTitle: existing.map { $0.title ?? "" }, retry: action == .retryTest) {
@@ -118,15 +143,6 @@ extension CalendarMirror {
         }
 
         try removePhoneCheck(check)
-        if state.calendarID != check.calendarID {
-            if let old = PreviousPhoneDestination(state) {
-                // Keep the rejected calendar's ownership receipt for explicit cleanup.
-                state.previous = (state.previous ?? []) + [old]
-            }
-            state.items = [:]
-            state.window = nil
-            state.pendingWindow = nil
-        }
         state.calendarID = check.calendarID
         state.sourceID = check.sourceID
         state.displayTitle = calendar.title
@@ -137,7 +153,7 @@ extension CalendarMirror {
         try savePhoneState(state)
     }
 
-    private func phoneCheckEvent(_ check: PhonePairing, in calendar: EKCalendar) throws -> EKEvent? {
+    func phoneCheckEvent(_ check: PhonePairing, in calendar: EKCalendar) throws -> EKEvent? {
         let filter = store.predicateForEvents(withStart: check.start.addingTimeInterval(-86400),
                                                end: check.end.addingTimeInterval(86400), calendars: [calendar])
         var matches = store.events(matching: filter).filter { $0.url == check.marker }

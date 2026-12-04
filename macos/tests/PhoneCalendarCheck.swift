@@ -45,6 +45,26 @@ struct PhoneCalendarCheck {
         let legacy = try JSONDecoder().decode(PhoneCalendarState.self, from: JSONSerialization.data(withJSONObject: v9))
         precondition(legacy.awaitingDevice && legacy.setupName == old.setupName)
         precondition(PreviousPhoneDestination(legacy)?.items == old.items)
+        var legacyTest = PhonePairing(calendarID: "mac-cached-calendar", sourceID: "icloud")
+        legacyTest.submitted = true
+        var stuck = legacy
+        stuck.pairing = legacyTest
+        precondition(stuck.archiveUnconfirmedCalendar())
+        precondition(stuck.awaitingDevice && stuck.calendarID == nil && stuck.pairing == nil)
+        precondition(stuck.sourceID == old.sourceID && stuck.namespace == old.namespace && stuck.items.isEmpty)
+        let savedRepair = try JSONDecoder().decode(PhoneCalendarState.self, from: JSONEncoder().encode(stuck))
+        precondition(savedRepair.previous?.first?.items == old.items && savedRepair.previous?.first?.pendingTest?.token == legacyTest.token)
+        precondition(!stuck.archiveUnconfirmedCalendar() && stuck.previous?.count == 1)
+        var newerTest = legacy
+        newerTest.pairing = PhonePairing(calendarID: "from-phone", sourceID: "icloud")
+        precondition(newerTest.archiveUnconfirmedCalendar() && newerTest.pairing?.calendarID == "from-phone")
+        precondition(newerTest.previous?.first?.pendingTest == nil)
+        var accepted = legacy
+        legacyTest.confirmed = Date()
+        accepted.pairing = legacyTest
+        precondition(!accepted.archiveUnconfirmedCalendar() && accepted.pairing?.confirmed != nil)
+        accepted.deviceConfirmedAt = Date()
+        precondition(!accepted.archiveUnconfirmedCalendar() && accepted.calendarID == old.calendarID)
         var check = PhonePairing(calendarID: "from-phone", sourceID: "icloud")
         precondition(check.nextStep(observedTitle: nil, retry: false) == .sendTest)
         check.submitted = true

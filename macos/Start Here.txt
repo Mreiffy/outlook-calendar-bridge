@@ -16,6 +16,11 @@ the bridge. Rename its Bridge check appointment to Ready on your iPhone.
 Work events start syncing after the Mac receives that edit. Use the same
 Apple Account with iCloud Calendar enabled on both devices.
 
+To see each event once on the Mac, open Calendar > View > Show Calendar
+List. Keep Outlook (On My Mac) checked. Uncheck the iCloud calendar
+named by the bridge and any earlier Outlook (iPhone) calendar on the
+Mac. Keep the new iCloud calendar checked on your iPhone.
+
 If macOS says it cannot verify the developer
 
 After trying to open the app from Applications, go to System Settings >

@@ -136,7 +136,7 @@ extension CalendarMirror {
         }
 
         if state.awaitingDevice {
-            if !state.needsUpdate || state.lastVerified != nil {
+            if state.archiveUnconfirmedCalendar() || !state.needsUpdate || state.lastVerified != nil {
                 state.needsUpdate = true
                 state.lastVerified = nil
                 try savePhoneState(state)
@@ -215,6 +215,12 @@ extension CalendarMirror {
             store.reset()
             let calendar = try phoneDestination(id: old.calendarID, sourceID: old.sourceID)
             guard old.calendarID != state.calendarID else { throw CalendarMirrorError.invalidSnapshot }
+            if let test = old.pendingTest {
+                guard test.calendarID == old.calendarID, test.sourceID == old.sourceID else {
+                    throw CalendarMirrorError.invalidSnapshot
+                }
+                try removePhoneCheck(test)
+            }
             var prior = state
             prior.items = old.items
             let windows = Set([old.window, old.pendingWindow].compactMap { $0 })
@@ -225,6 +231,9 @@ extension CalendarMirror {
             } catch { store.reset(); throw error }
             store.reset()
             let check = try phoneDestination(id: old.calendarID, sourceID: old.sourceID)
+            if let test = old.pendingTest, try phoneCheckEvent(test, in: check) != nil {
+                throw phoneProblem("The previous test is still visible in Apple Calendar. Its cleanup can be retried.")
+            }
             guard try phoneItems(in: check, state: prior, windows: windows).isEmpty else {
                 throw phoneProblem("The previous calendar still contains bridge copies. Check its iCloud access and try again.")
             }

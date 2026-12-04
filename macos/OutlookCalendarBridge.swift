@@ -806,12 +806,6 @@ private struct PhoneSettingsView: View {
                     } else {
                         Text("On iPhone, open **Calendar → Calendars → Add Calendar → Add Calendar**. Use the name below, select your **iCloud** account and tap **Done**. Create a new private calendar.")
                         Text(verbatim: phone.setupName).font(.headline).textSelection(.enabled)
-                        if phone.calendarID != nil && !phone.items.isEmpty {
-                            Button("Test the existing Outlook (iPhone) calendar instead") {
-                                model.updatePhone(action: .testExisting)
-                            }
-                            .disabled(model.notice != nil || !model.connected)
-                        }
                     }
                     Button(phone.pairing == nil ? "Check Now" : "Check Again for the Test") {
                         model.updatePhone(action: .retryTest)
@@ -822,11 +816,14 @@ private struct PhoneSettingsView: View {
                         Text("\(phone.items.count) copies read back on this Mac · \(date.formatted(date: .abbreviated, time: .shortened))")
                             .font(.callout).foregroundStyle(.secondary)
                     }
-                    Text("On iPhone, find **\(phone.displayTitle ?? PhoneCalendarState.title)** under **iCloud** in Calendar. Use Outlook for edits and invitations.")
+                    Text("On iPhone, keep **\(phone.displayTitle ?? phone.setupName)** checked under **iCloud**. Use Outlook for edits and invitations.")
+                    Text("On this Mac, keep **Outlook (On My Mac)** checked and uncheck **\(phone.displayTitle ?? phone.setupName)** in the Calendar sidebar to see each event once.")
+                        .font(.callout)
+                    Button("Open Calendar on Mac") { model.openCalendar() }
                 }
             }
             if !(model.phone?.previous ?? []).isEmpty {
-                Text("Earlier copies in the previous calendar are paused.").font(.callout)
+                Text("Earlier copies are paused. If **Outlook (iPhone)** is listed in the Mac sidebar, uncheck it too.").font(.callout)
                 Button("Remove Previous Bridge Copies…") { confirmCleanup = true }
                     .disabled(model.notice != nil)
                     .confirmationDialog("Remove bridge-created events from the previous calendar?", isPresented: $confirmCleanup) {
