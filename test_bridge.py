@@ -74,6 +74,7 @@ class BridgeTest(unittest.TestCase):
                 with patch.object(bridge, "graph_events", return_value=[event()]):
                     bridge.update_snapshot(settings)
                 expected = snapshot.read_bytes()
+                self.assertEqual(bridge.read_json(snapshot)["accountKey"], bridge.account_key(settings))
                 expected_time = bridge.read_json(status)["last_success"]
                 with patch.object(bridge, "graph_events", side_effect=bridge.BridgeError("Unavailable")):
                     with self.assertRaises(bridge.BridgeError):
