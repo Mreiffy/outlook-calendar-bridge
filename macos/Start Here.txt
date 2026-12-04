@@ -13,13 +13,14 @@ To show events on your iPhone, choose iPhone Calendar in the Mac app.
 Select Busy times only or Event details and click Save. In Calendar on
 the iPhone, create a new private iCloud calendar with the name shown in
 the bridge. Rename its Bridge check appointment to Ready on your iPhone.
-Work events start syncing after the Mac receives that edit. Use the same
-Apple Account with iCloud Calendar enabled on both devices.
+Use the same Apple Account with iCloud Calendar enabled on both devices.
 
 To see each event once on the Mac, open Calendar > View > Show Calendar
 List. Keep Outlook (On My Mac) checked. Uncheck the iCloud calendar
 named by the bridge and any earlier Outlook (iPhone) calendar on the
 Mac. Keep the new iCloud calendar checked on your iPhone.
+Return to the bridge and choose Confirm Mac View and Sync. The bridge
+waits for this step before it copies work events.
 
 If macOS says it cannot verify the developer
 

@@ -40,12 +40,19 @@ struct PhoneCalendarState: Codable {
     var lastVerified: Date?
     var needsUpdate = true
     var deviceConfirmedAt: Date?
+    var macViewCalendarID: String?
     var displayTitle: String?
     var pairing: PhonePairing?
     var previous: [PreviousPhoneDestination]?
 
     var setupName: String { "Outlook Bridge " + namespace.uuidString.prefix(6) }
     var awaitingDevice: Bool { mode != .off && deviceConfirmedAt == nil }
+    var awaitingMacView: Bool {
+        guard mode != .off, deviceConfirmedAt != nil, let calendarID else { return false }
+        if let macViewCalendarID { return macViewCalendarID != calendarID }
+        // Older builds recorded lastVerified only after reading back a completed event copy.
+        return lastVerified == nil
+    }
 
     init(account: String, mode: PhoneMode) {
         self.account = account
@@ -113,7 +120,13 @@ extension CalendarMirror {
             }
             state = PhoneCalendarState(account: account, mode: mode)
         }
+        if state.mode != .off, state.macViewCalendarID == nil, state.deviceConfirmedAt != nil,
+           state.lastVerified != nil, let calendarID = state.calendarID {
+            state.macViewCalendarID = calendarID
+            try savePhoneState(state)
+        }
         if let mode, saved == nil || mode != state.mode || saved?.account != state.account {
+            if state.mode == .off { state.macViewCalendarID = nil }
             state.mode = mode
             state.needsUpdate = true
             state.lastVerified = nil
@@ -145,6 +158,17 @@ extension CalendarMirror {
             try advancePhoneSetup(&state, action: action)
             if state.awaitingDevice { return state }
         }
+        if case let .confirmMacView(calendarID) = action {
+            guard state.mode != .off, state.deviceConfirmedAt != nil, state.calendarID == calendarID else {
+                throw phoneProblem("The iPhone calendar changed. Review the calendar shown in setup and try again.")
+            }
+            if state.macViewCalendarID != calendarID {
+                state.macViewCalendarID = calendarID
+                try savePhoneState(state)
+            }
+        }
+        // Every refresh path must stop before copying events until the Mac view is configured.
+        if state.awaitingMacView { return state }
         let snapshot = state.mode == .off ? nil : try latestSnapshot()
         guard snapshot == nil || (!account.isEmpty && snapshot?.accountKey == account && state.account == account) else {
             throw phoneProblem("Refresh Outlook for this work account before syncing to iCloud.")

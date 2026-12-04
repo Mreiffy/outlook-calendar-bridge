@@ -26,7 +26,9 @@ To view Outlook events from the bridge on your iPhone, open **iPhone Calendar…
 - **Event details** includes titles, times and locations. Private, personal and confidential items keep their details hidden. Both options omit guests, notes and Outlook links.
 
 1. On your iPhone, use the same Apple Account as your Mac. In **Calendar → Calendars → Add Calendar → Add Calendar**, create a private calendar under **iCloud** with the exact name shown by the bridge.
-2. When the **Bridge check** event appears on your iPhone, rename it **Ready** on the phone and tap **Done**. The bridge removes this test and starts copying work events after it receives that edit. Its event count measures copies read back on the Mac. To check delivery, open a known Outlook appointment on your iPhone and look at its **Calendar** field.
+2. When the **Bridge check** event appears on your iPhone, rename it **Ready** on the phone and tap **Done**. The bridge removes the test when the edit reaches your Mac.
+3. In the bridge, choose **Open Calendar on Mac**. In **View → Show Calendar List**, keep **Outlook (On My Mac)** checked and uncheck the new iCloud calendar. If **Outlook (iPhone)** from an earlier version is listed, uncheck it on the Mac too. Leave the new iCloud calendar checked on your iPhone.
+4. Return to the bridge and click **Confirm Mac View and Sync**. Work events begin copying after this step. To check delivery, open a known Outlook appointment on your iPhone and look at its **Calendar** field.
 
 If iCloud says **Access is not permitted** for **Outlook (iPhone)** on the Mac, dismiss the alert. The bridge preserves the earlier calendar and moves unfinished setup to the calendar named in **iPhone Calendar…**. If that calendar is already on your iPhone, select it and look for the new **Bridge check** event. If you still need to create it and iCloud refuses on the phone, check that iCloud Calendar is enabled for the same Apple Account on both devices. [Apple’s iCloud Calendar setup guide](https://support.apple.com/guide/icloud/set-up-calendar-mme4d73a8727/icloud)
 

@@ -1,7 +1,7 @@
 import EventKit
 import Foundation
 
-enum PhoneAction { case check, retryTest, removePrevious }
+enum PhoneAction: Equatable { case check, retryTest, confirmMacView(calendarID: String), removePrevious }
 
 struct PreviousPhoneDestination: Codable {
     let calendarID: String
@@ -34,6 +34,7 @@ extension PhoneCalendarState {
         }
         previous = (previous ?? []) + [old]
         calendarID = nil
+        macViewCalendarID = nil
         displayTitle = nil
         items = [:]
         window = nil
@@ -147,6 +148,7 @@ extension CalendarMirror {
         state.sourceID = check.sourceID
         state.displayTitle = calendar.title
         state.deviceConfirmedAt = check.confirmed
+        state.macViewCalendarID = nil
         state.lastVerified = nil
         state.needsUpdate = true
         state.pairing = nil

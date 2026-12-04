@@ -65,6 +65,20 @@ struct PhoneCalendarCheck {
         precondition(!accepted.archiveUnconfirmedCalendar() && accepted.pairing?.confirmed != nil)
         accepted.deviceConfirmedAt = Date()
         precondition(!accepted.archiveUnconfirmedCalendar() && accepted.calendarID == old.calendarID)
+        // Existing, previously mirrored calendars keep syncing after an upgrade.
+        precondition(!accepted.awaitingMacView)
+        var firstCopy = PhoneCalendarState(account: "sample", mode: .busy)
+        firstCopy.calendarID = "new-phone-calendar"
+        firstCopy.deviceConfirmedAt = Date()
+        precondition(firstCopy.awaitingMacView)
+        firstCopy.macViewCalendarID = "previous-calendar"
+        precondition(firstCopy.awaitingMacView)
+        let relaunched = try JSONDecoder().decode(PhoneCalendarState.self, from: JSONEncoder().encode(firstCopy))
+        precondition(relaunched.awaitingMacView)
+        firstCopy.macViewCalendarID = firstCopy.calendarID
+        precondition(!firstCopy.awaitingMacView)
+        firstCopy.calendarID = "replacement-calendar"
+        precondition(firstCopy.awaitingMacView)
         var check = PhonePairing(calendarID: "from-phone", sourceID: "icloud")
         precondition(check.nextStep(observedTitle: nil, retry: false) == .sendTest)
         check.submitted = true

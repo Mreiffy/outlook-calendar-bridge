@@ -746,6 +746,8 @@ private struct SetupView: View {
                         Label("Needs attention", systemImage: "exclamationmark.circle").font(.callout)
                     } else if model.phone?.awaitingDevice == true {
                         Text("Finish setup on iPhone").font(.callout)
+                    } else if model.phone?.awaitingMacView == true {
+                        Text("Finish Mac view setup").font(.callout)
                     } else if let phone = model.phone, phone.mode != .off {
                         Text(phone.mode.label).font(.callout).foregroundStyle(.secondary)
                     }
@@ -802,7 +804,7 @@ private struct PhoneSettingsView: View {
             if let phone = model.phone, phone.mode != .off, selection != .off {
                 if phone.awaitingDevice {
                     if let check = phone.pairing {
-                        Text("On your iPhone, open **\(check.title)** in the new calendar on **\(check.start.formatted(date: .abbreviated, time: .shortened))**. Rename that test event **Ready** and tap **Done**. The bridge will remove it and start copying your schedule when the edit returns.")
+                        Text("On your iPhone, open **\(check.title)** in the new calendar on **\(check.start.formatted(date: .abbreviated, time: .shortened))**. Rename it **Ready** and tap **Done**, then return here to set up your Mac view.")
                     } else {
                         Text("On iPhone, open **Calendar → Calendars → Add Calendar → Add Calendar**. Use the name below, select your **iCloud** account and tap **Done**. Create a new private calendar.")
                         Text(verbatim: phone.setupName).font(.headline).textSelection(.enabled)
@@ -811,6 +813,13 @@ private struct PhoneSettingsView: View {
                         model.updatePhone(action: .retryTest)
                     }
                     .disabled(model.notice != nil || !model.connected)
+                } else if phone.awaitingMacView {
+                    Label("Your iPhone is connected", systemImage: "checkmark.circle")
+                        .font(.headline)
+                    Text("Before your first copy, open Apple Calendar on this Mac and choose **View → Show Calendar List**. Keep **Outlook (On My Mac)** checked and uncheck **\(phone.displayTitle ?? phone.setupName)** under **iCloud**.")
+                    Text("Keep that iCloud calendar checked on your iPhone. Return here and choose **Confirm Mac View and Sync** to start copying work events.")
+                        .font(.callout)
+                    Button("Open Calendar on Mac") { model.openCalendar() }
                 } else {
                     if let date = phone.lastVerified, !phone.needsUpdate {
                         Text("\(phone.items.count) copies read back on this Mac · \(date.formatted(date: .abbreviated, time: .shortened))")
@@ -837,12 +846,18 @@ private struct PhoneSettingsView: View {
             HStack {
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
-                Button(selection == model.phone?.mode && model.phoneError != nil ? "Try Again" : "Save") {
-                    model.updatePhone(choosing: selection)
+                if let phone = model.phone, phone.awaitingMacView, selection == phone.mode, let id = phone.calendarID {
+                    Button("Confirm Mac View and Sync") { model.updatePhone(action: .confirmMacView(calendarID: id)) }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!model.connected || model.notice != nil)
+                } else {
+                    Button(selection == model.phone?.mode && model.phoneError != nil ? "Try Again" : "Save") {
+                        model.updatePhone(choosing: selection)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled((selection == (model.phone?.mode ?? .off) && model.phoneError == nil) ||
+                              (selection != .off && (!model.connected || model.notice != nil)))
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled((selection == (model.phone?.mode ?? .off) && model.phoneError == nil) ||
-                          (selection != .off && (!model.connected || model.notice != nil)))
             }
         }
         .fixedSize(horizontal: false, vertical: true)
