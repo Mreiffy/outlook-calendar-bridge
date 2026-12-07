@@ -801,45 +801,45 @@ private struct PhoneSettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             Label("View Outlook on your iPhone", systemImage: "iphone").font(.title2.weight(.semibold))
-            Text("Choose what the bridge copies into your iCloud calendar. Use the same Apple Account on your Mac and iPhone.")
+            if (model.phone?.mode ?? .off) == .off {
+                Text("First, look for a work meeting by name in Calendar on your iPhone. If it’s already there, leave the iCloud copy **Off** to see it once.")
+            }
             Picker("Copy to iCloud", selection: $selection) {
                 ForEach(PhoneMode.allCases) { mode in Text(mode.label).tag(mode) }
             }
             .pickerStyle(.segmented)
             switch selection {
             case .off:
-                Text("Turning this off removes bridge-created events from the current iCloud calendar.")
+                if let phone = model.phone, phone.mode != .off {
+                    Text("Saving Off removes bridge-created events from the current iCloud calendar. To hide them on just your iPhone, uncheck **\(phone.displayTitle ?? phone.setupName)** in **Calendar → Calendars** on the phone.")
+                }
             case .busy:
-                Text("Occupied time and its reminders appear as **Busy**. Meeting titles and locations stay on your Mac and in Outlook.")
+                Text("Each occupied time appears in iCloud as **Busy** with its Outlook reminder. Use Outlook for meeting details and invitations.")
             case .details:
-                Text("Meeting titles, locations, times and reminders are copied to iCloud. Events marked private in Outlook appear as **Private event**.")
+                Text("Meeting titles, locations, times and reminders are copied to iCloud. Private events appear as **Private event**. Use Outlook for edits and invitations.")
             }
             if let phone = model.phone, phone.mode != .off, selection != .off {
                 if phone.awaitingDevice {
                     if let check = phone.pairing {
                         Text("On your iPhone, open **\(check.title)** in the new calendar on **\(check.start.formatted(date: .abbreviated, time: .shortened))**. Rename it **Ready** and tap **Done**, then return here to set up your Mac view.")
                     } else {
-                        Text("On iPhone, open **Calendar → Calendars → Add Calendar → Add Calendar**. Use the name below, select your **iCloud** account and tap **Done**. Create a new private calendar.")
+                        Text("Use the same Apple Account on both devices. On iPhone, open **Calendar → Calendars → Add Calendar → Add Calendar**. Use the name below, select **iCloud** and tap **Done** to create a private calendar.")
                         Text(verbatim: phone.setupName).font(.headline).textSelection(.enabled)
                     }
                     Button(phone.pairing == nil ? "Check Now" : "Check Again for the Test") {
                         model.updatePhone(action: .retryTest)
                     }
                     .disabled(model.notice != nil || !model.connected)
-                } else if phone.awaitingMacView {
-                    Label("Your iPhone is connected", systemImage: "checkmark.circle")
-                        .font(.headline)
-                    Text("Before your first copy, open Apple Calendar on this Mac and choose **View → Show Calendar List**. Keep **Outlook (On My Mac)** checked and uncheck **\(phone.displayTitle ?? phone.setupName)** under **iCloud**.")
-                    Text("Keep that iCloud calendar checked on your iPhone. Return here and choose **Confirm Mac View and Sync** to start copying work events.")
-                        .font(.callout)
-                    Button("Open Calendar on Mac") { model.openCalendar() }
                 } else {
-                    if let date = phone.lastVerified, !phone.needsUpdate {
+                    if phone.awaitingMacView {
+                        Label("Your iPhone is connected", systemImage: "checkmark.circle")
+                            .font(.headline)
+                    } else if let date = phone.lastVerified, !phone.needsUpdate {
                         Text("\(phone.items.count) copies read back on this Mac · \(date.formatted(date: .abbreviated, time: .shortened))")
                             .font(.callout).foregroundStyle(.secondary)
                     }
-                    Text("On iPhone, keep **\(phone.displayTitle ?? phone.setupName)** checked under **iCloud**. Use Outlook for edits and invitations.")
-                    Text("On this Mac, keep **Outlook (On My Mac)** checked and uncheck **\(phone.displayTitle ?? phone.setupName)** in the Calendar sidebar to see each event once.")
+                    Text("On iPhone, open **Calendar → Calendars**. If another calendar shows the same meetings by name, keep it checked and uncheck **\(phone.displayTitle ?? phone.setupName)** under **iCloud**. If you rely on the bridge, keep its calendar checked. Tap **Done**.")
+                    Text("On this Mac, choose **View → Show Calendar List** in Calendar. Keep **Outlook (On My Mac)** checked and uncheck **\(phone.displayTitle ?? phone.setupName)** under **iCloud**.")
                         .font(.callout)
                     Button("Open Calendar on Mac") { model.openCalendar() }
                 }
