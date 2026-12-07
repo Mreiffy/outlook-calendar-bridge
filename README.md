@@ -24,14 +24,16 @@ The calendar icon in the Mac menu bar shows the last successful sync. Use **Sync
 
 ## Connect Apple Calendar on iPhone
 
-To view Outlook events from the bridge on your iPhone, open **iPhone Calendar…** in the Mac app. Choose what your organization allows you to keep in iCloud, then click **Save**. This option starts off.
+Before setting up a new iCloud copy, open **Calendar** on your iPhone and look for a work meeting by name. If your existing calendar already shows your Outlook meetings, leave **Copy to iCloud** set to **Off** in the Mac app.
+
+If you need a copy on your iPhone, open **iPhone Calendar…** in the Mac app. Choose what your organization allows you to keep in iCloud, then click **Save**.
 
 - **Busy times only** displays occupied Outlook time and its reminder as **Busy**.
 - **Event details** includes titles, times and locations. Private, personal and confidential items keep their details hidden. Both options omit guests, notes and Outlook links.
 
 1. On your iPhone, use the same Apple Account as your Mac. In **Calendar → Calendars → Add Calendar → Add Calendar**, create a private calendar under **iCloud** with the exact name shown by the bridge.
 2. When the **Bridge check** event appears on your iPhone, rename it **Ready** on the phone and tap **Done**. The bridge removes the test when the edit reaches your Mac.
-3. In the bridge, choose **Open Calendar on Mac**. In **View → Show Calendar List**, keep **Outlook (On My Mac)** checked and uncheck the new iCloud calendar. If **Outlook (iPhone)** from an earlier version is listed, uncheck it on the Mac too. Leave the new iCloud calendar checked on your iPhone.
+3. In the bridge, choose **Open Calendar on Mac**. In **View → Show Calendar List**, keep **Outlook (On My Mac)** checked and uncheck the new iCloud calendar. If **Outlook (iPhone)** from an earlier version is listed, uncheck it on the Mac too. On your iPhone, select the new iCloud calendar if it’s how you’ll see your work meetings.
 4. Return to the bridge and click **Confirm Mac View and Sync**. Work events begin copying after this step. To check delivery, open a known Outlook appointment on your iPhone and look at its **Calendar** field.
 
 If iCloud says **Access is not permitted** for **Outlook (iPhone)** on the Mac, dismiss the alert. The bridge preserves the earlier calendar and moves unfinished setup to the calendar named in **iPhone Calendar…**. If that calendar is already on your iPhone, select it and look for the new **Bridge check** event. If you still need to create it and iCloud refuses on the phone, check that iCloud Calendar is enabled for the same Apple Account on both devices. [Apple’s iCloud Calendar setup guide](https://support.apple.com/guide/icloud/set-up-calendar-mme4d73a8727/icloud)
@@ -40,9 +42,11 @@ Keep the Mac app running to refresh this view. The busy-only option has been ver
 
 ### If an appointment appears two or three times
 
+On your **iPhone**, if **Busy** appears beside a titled meeting, tap each event and check its **Calendar** field. The titled meeting’s **Alert** field shows its reminder time. Open **Calendar → Calendars**, leave the calendar with the titles checked, uncheck the calendar that supplied **Busy**, and tap **Done**. The Mac app shows the bridge calendar’s exact name under **iPhone Calendar…**. If the bridge is your only source of work events, keep its calendar checked. [Apple’s guide to duplicate calendars](https://support.apple.com/en-us/102180)
+
 On your **Mac**, open Apple Calendar and choose **View → Show Calendar List**. Keep **Outlook (On My Mac)** checked so meeting titles stay visible. Under **iCloud**, uncheck the calendar named in the bridge’s **iPhone Calendar…** panel. If an older **Outlook (iPhone)** calendar is listed there, uncheck it too.
 
-On your **iPhone**, open **Calendar → Calendars** and keep the new iCloud calendar checked. Each checkbox changes the view on that device. The bridge continues syncing while its calendars are hidden on the Mac. [Apple’s guide to showing and hiding calendars](https://support.apple.com/guide/calendar/icl1006/mac)
+Hiding a calendar changes the view on that device. The bridge continues syncing its existing events and reminder settings. [Apple’s guide to showing and hiding calendars](https://support.apple.com/guide/calendar/icl1006/mac)
 
 ### Edit events on iPhone with Exchange
 
