@@ -74,12 +74,12 @@ extension CalendarMirror {
         }
         store.reset()
         let calendar = try linkedCalendar()
+        let links = try eventLinks(in: calendar, account: snapshot.accountKey)
         let filter = store.predicateForEvents(withStart: from.addingTimeInterval(-172800),
                                               end: to.addingTimeInterval(172800), calendars: [calendar])
         var copies = [String: EKEvent]()
         for event in store.events(matching: filter) {
-            guard let url = event.url, url.scheme == "x-outlook-calendar-bridge", url.host == "event" else { continue }
-            let key = String(url.path.dropFirst())
+            guard let key = links.uid(id: event.calendarItemIdentifier, url: event.url) else { continue }
             guard copies.updateValue(event, forKey: key) == nil else {
                 throw ConnectionCheckError("Apple Calendar has duplicate copies. Choose Sync Now and test again.")
             }

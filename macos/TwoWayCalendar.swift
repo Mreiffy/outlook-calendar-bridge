@@ -55,13 +55,8 @@ struct LocalItem: Codable, Equatable {
 
     private enum CodingKeys: String, CodingKey { case marker, recurring, hasGuests }
 
-    init(event: EKEvent, fields: CalendarFields) {
-        if let url = event.url, url.scheme == "x-outlook-calendar-bridge", url.host == "event" {
-            let value = String(url.path.dropFirst())
-            marker = value.count == 64 && value.allSatisfy { "0123456789abcdef".contains($0) } ? value : nil
-        } else {
-            marker = nil
-        }
+    init(event: EKEvent, fields: CalendarFields, links: MacEventLinks) {
+        marker = links.uid(id: event.calendarItemIdentifier, url: event.url)
         values = fields
         recurring = event.hasRecurrenceRules || event.isDetached
         hasGuests = event.hasAttendees
@@ -155,7 +150,7 @@ struct CalendarDates {
 }
 
 extension CalendarMirror {
-    private func dataURL(_ filename: String) throws -> URL {
+    func dataURL(_ filename: String) throws -> URL {
         let folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                  appropriateFor: nil, create: false)
         return folder.appendingPathComponent("Outlook Calendar Bridge/state").appendingPathComponent(filename)
@@ -226,7 +221,8 @@ extension CalendarMirror {
         let end = now.addingTimeInterval(365 * 86400)
         let (events, elsewhere) = inventory(in: calendar, from: start, to: end,
                                             tracking: Set(base.entries.values.map(\.localId)))
-        let items = events.mapValues { LocalItem(event: $0, fields: dates.values($0)) }
+        let links = try eventLinks(in: calendar, account: account)
+        let items = events.mapValues { LocalItem(event: $0, fields: dates.values($0), links: links) }
         let result = CalendarCapture(calendarID: calendar.calendarIdentifier, accountKey: account,
                                      ticket: UUID().uuidString, windowStart: iso.string(from: start),
                                      windowEnd: iso.string(from: end), zone: TimeZone.current.identifier,
@@ -247,14 +243,18 @@ extension CalendarMirror {
         var base = try ledger(calendar, account: capture.accountKey)
         let dates = CalendarDates(self)
         let (live, elsewhere) = inventory(in: calendar, from: start, to: end, tracking: Set(capture.items.keys))
-        let current = live.mapValues { LocalItem(event: $0, fields: dates.values($0)) }
+        var links = try eventLinks(in: calendar, account: capture.accountKey)
+        let current = live.mapValues { LocalItem(event: $0, fields: dates.values($0), links: links) }
         let markers = Set(current.values.compactMap(\.marker))
         let rows = Dictionary(snapshot.events.map { ($0.uid, $0) }, uniquingKeysWith: { _, last in last })
         var applied = [(OutlookSnapshot.Event, EKEvent)]()
+        var retired = Set<String>()
         var changed = false
         var deferred = false
         do {
-            for uid in plan.forget { base.entries.removeValue(forKey: uid) }
+            for uid in plan.forget {
+                if let entry = base.entries.removeValue(forKey: uid) { retired.insert(entry.localId) }
+            }
             for step in plan.apply {
                 guard let row = rows[step.uid] else { throw CalendarMirrorError.invalidSnapshot }
                 let event: EKEvent
@@ -273,16 +273,11 @@ extension CalendarMirror {
                     if markers.contains(row.uid) { deferred = true; continue }
                     event = EKEvent(eventStore: store)
                     event.calendar = calendar
-                }
-                guard let marker = URL(string: "x-outlook-calendar-bridge://event/\(row.uid)") else {
-                    throw CalendarMirrorError.invalidSnapshot
+                    event.url = try MacEventURL.provisional(row.uid)
                 }
                 let before = step.localId.flatMap { current[$0]?.values }
-                let needsMarker = event.url == nil
-                let needsUpdate = before?.matches(row.values) != true
-                if needsUpdate || needsMarker {
-                    if needsUpdate { try dates.update(event, from: row) }
-                    if needsMarker { event.url = marker }
+                if before?.matches(row.values) != true {
+                    try dates.update(event, from: row)
                     try store.save(event, span: .thisEvent, commit: false)
                     changed = true
                 }
@@ -296,8 +291,10 @@ extension CalendarMirror {
                     changed = true
                 }
                 base.entries.removeValue(forKey: step.uid)
+                retired.insert(id)
             }
             if changed { try store.commit() }
+            try links.publish(applied, removing: retired, at: dataURL("mac-event-links.json"), store: store)
         } catch {
             store.reset()
             throw CalendarMirrorError.eventUpdate(error as NSError)

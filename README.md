@@ -2,7 +2,7 @@
 
 See your Microsoft 365 work or school calendar in Apple Calendar on your Mac. The bridge adds a calendar called **Outlook (On My Mac)** and keeps it up to date while the app is running.
 
-**[Download v0.5.0 for Mac (.dmg)](https://github.com/Mreiffy/outlook-calendar-bridge/releases/download/v0.5.0/Outlook-Calendar-Bridge.dmg)** · macOS 14 or later · Apple silicon and Intel
+**[Download v0.5.1 for Mac (.dmg)](https://github.com/Mreiffy/outlook-calendar-bridge/releases/download/v0.5.1/Outlook-Calendar-Bridge.dmg)** · macOS 14 or later · Apple silicon and Intel
 
 To see the same Outlook events on your phone, [connect Apple Calendar on iPhone](#connect-apple-calendar-on-iphone).
 
@@ -16,7 +16,9 @@ To see the same Outlook events on your phone, [connect Apple Calendar on iPhone]
 
 **If Microsoft shows Approval required**, expand **Microsoft asking for admin approval?** in the bridge. Click **Copy justification**, paste it in Microsoft’s form and select **Request approval**. When Microsoft reports that admin approval is required, the bridge opens the instructions and remembers the work email and requested permission on this Mac. After your administrator approves access, return to the bridge and use the button named in the instructions. Viewing and two-way editing have separate permissions.
 
-The calendar icon in the Mac menu bar shows the last successful sync. Use **Sync Now** there for an immediate refresh. The bridge checks every five minutes while running and keeps working when you close its window. If the bridge shows **Open at Login**, click it to enable background sync after restarting your Mac.
+Open an event in **Outlook (On My Mac)** and click its URL to join the online meeting. When Microsoft supplies only an Outlook link, the URL opens the original appointment in Outlook on the web. The next successful sync updates links on existing events. Private events keep their links hidden.
+
+The calendar icon in the Mac menu bar shows the last successful sync. Use **Sync Now** for an immediate refresh. The bridge checks about once a minute while your Mac is awake and the app is running. It also checks when your Mac wakes or you return to Apple Calendar. A timed-out request retries automatically. If the bridge shows **Open at Login**, click it to enable background sync after restarting your Mac.
 
 ## Connect Apple Calendar on iPhone
 

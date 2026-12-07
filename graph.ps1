@@ -116,8 +116,8 @@ try {
             if (-not $reply.ok -and -not $reply.stale) { break }
         }
     } else {
-        $fields = 'id,subject,start,end,isAllDay,isCancelled,location,sensitivity,showAs,originalStartTimeZone,originalEndTimeZone'
-        if ($WriteAccess) { $fields += ',changeKey,type,isOrganizer,attendees,responseStatus,webLink,transactionId' }
+        $fields = 'id,subject,start,end,isAllDay,isCancelled,location,sensitivity,showAs,originalStartTimeZone,originalEndTimeZone,webLink,onlineMeeting'
+        if ($WriteAccess) { $fields += ',changeKey,type,isOrganizer,attendees,responseStatus,transactionId' }
         $startQuery = [Uri]::EscapeDataString($Start)
         $endQuery = [Uri]::EscapeDataString($End)
         $uri = "$graph/me/calendarView?startDateTime=$startQuery&endDateTime=$endQuery&`$top=250&`$select=$fields"
