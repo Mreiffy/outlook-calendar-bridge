@@ -85,6 +85,26 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(data["start"], "20261202")
         self.assertEqual(data["end"], "20261203")
 
+    def test_reminders_distinguish_enabled_off_and_unavailable_in_both_modes(self):
+        cases = [
+            ({"isReminderOn": True, "reminderMinutesBeforeStart": n}, {"minutesBeforeStart": n})
+            for n in [0, 10, 15, 30, 1440]
+        ] + [
+            ({"isReminderOn": False, "reminderMinutesBeforeStart": 15}, {"minutesBeforeStart": None}),
+            ({"isReminderOn": False}, {"minutesBeforeStart": None}),
+            ({}, None),
+            ({"reminderMinutesBeforeStart": 15}, None),
+            ({"isReminderOn": True}, None),
+            ({"isReminderOn": True, "reminderMinutesBeforeStart": -1}, None),
+            ({"isReminderOn": True, "reminderMinutesBeforeStart": False}, None),
+        ]
+        for writable in (False, True):
+            for source, expected in cases:
+                with self.subTest(writable=writable, source=source):
+                    row, = bridge.normalize_events([event(sensitivity="private", **source)], writable)
+                    self.assertEqual(row["reminder"], expected)
+                    self.assertEqual(row["title"], "Private event")
+
     def test_snapshot_retains_last_success_and_applies_removals(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

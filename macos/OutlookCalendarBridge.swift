@@ -810,9 +810,9 @@ private struct PhoneSettingsView: View {
             case .off:
                 Text("Turning this off removes bridge-created events from the current iCloud calendar.")
             case .busy:
-                Text("Occupied time appears as **Busy**. Meeting titles and locations stay on your Mac and in Outlook.")
+                Text("Occupied time and its reminders appear as **Busy**. Meeting titles and locations stay on your Mac and in Outlook.")
             case .details:
-                Text("Meeting titles, locations and times are copied to iCloud. Events marked private in Outlook appear as **Private event**.")
+                Text("Meeting titles, locations, times and reminders are copied to iCloud. Events marked private in Outlook appear as **Private event**.")
             }
             if let phone = model.phone, phone.mode != .off, selection != .off {
                 if phone.awaitingDevice {
