@@ -27,7 +27,8 @@ function Invoke-MgGraphRequest {
     }
     $fixture.PageCount++
     if ($fixture.PageCount -eq 1) {
-        if ($Uri -notlike '*$select=id,subject*' -or $Uri -notlike '*$top=250*') {
+        if ($Uri -notlike '*$select=id,subject*' -or $Uri -notlike '*$top=250*' -or
+            $Uri -notlike '*,webLink,onlineMeeting*') {
             throw 'Calendar query did not include correct paging and field selection.'
         }
         return @{ value = @(@{ id = 'first' }); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/me/calendarView?next' }

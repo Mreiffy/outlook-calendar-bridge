@@ -102,6 +102,8 @@ def normalize_events(events, writable=False):
             "end": event_date(event["end"], event.get("originalEndTimeZone"), all_day),
             "allDay": all_day,
             "free": event.get("showAs") == "free",
+            "link": None if private else event.get("webLink"),
+            "joinLink": None if private else (event.get("onlineMeeting") or {}).get("joinUrl"),
         }
         if writable:
             kind = "appointment"
@@ -119,7 +121,7 @@ def normalize_events(events, writable=False):
             key = event.get("changeKey")
             normalized[uid].update(
                 graphId=event["id"], kind=kind, version=event.get("@odata.etag") or (f'W/"{key}"' if key else ""),
-                transaction=event.get("transactionId"), link=event.get("webLink"),
+                transaction=event.get("transactionId"),
                 response=(event.get("responseStatus") or {}).get("response"),
                 meeting=is_invited or bool(event.get("bridgeHasGuests")),
             )
@@ -164,7 +166,7 @@ def graph_events(settings, interactive, start, end, changes=None):
                 marker = re.search(rb"(?m)^OUTLOOK_BRIDGE_FAILURE: ([^\r\n]+)", result.stderr)
                 error_marker = marker.group(1).decode() if marker else ""
             except subprocess.TimeoutExpired as exc:
-                raise BridgeError("Microsoft sign-in or calendar fetch timed out. Reconnect to resume.") from exc
+                raise BridgeError("The Outlook calendar request timed out.") from exc
         if return_code or not output.exists():
             safe_marker = re.fullmatch(r"(Sign-in|Account mismatch|Calendar read|Calendar write)( \(AADSTS[0-9]+\))?", error_marker)
             detail = f" ({safe_marker.group(0)})" if safe_marker else ""

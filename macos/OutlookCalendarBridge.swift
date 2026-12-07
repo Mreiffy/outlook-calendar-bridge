@@ -100,9 +100,14 @@ private struct BridgeProcess {
         if message.contains("aadsts53003") {
             return .failed("Your organization blocked sign-in to Microsoft Graph Command Line Tools. Contact your Microsoft 365 administrator.")
         }
-        if ["refresh", "sync-two-way"].contains(operation ?? ""),
-           message.contains("(sign-in") || message.contains("sign-in or calendar fetch timed out") {
-            return .signInRequired
+        if ["refresh", "sync-two-way"].contains(operation ?? "") {
+            if message.contains("timed out") {
+                return .failed("Outlook did not respond in time. The bridge will retry automatically.")
+            }
+            if ["interaction_required", "login_required", "invalid_grant", "aadsts50058", "aadsts50076",
+                "aadsts50079", "aadsts50173", "aadsts70043", "aadsts700082"].contains(where: message.contains) {
+                return .signInRequired
+            }
         }
         if message.contains("aadsts65001") || message.contains("consent_required") {
             return .failed("Microsoft needs your consent. Sign in again with your work account. If Microsoft shows Approval required, use the approval instructions below.")
@@ -254,6 +259,7 @@ private final class BridgeModel: ObservableObject {
     private let process = BridgeProcess()
     private let mirror = CalendarMirror()
     private var refreshLoop: Task<Void, Never>?
+    private var lastRefreshAttempt = Date.distantPast
     private var phoneSetupLoop: Task<Void, Never>?
     private let legacyKey = "retiredLocalSubscription"
 
@@ -261,8 +267,8 @@ private final class BridgeModel: ObservableObject {
         guard !runningFromInstaller, refreshLoop == nil else { return }
         refreshLoop = Task { [weak self] in
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(300)) } catch { return }
-                if let self, self.calendar != nil, !self.waitingForSignIn { await self.refresh() }
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                await self?.refreshIfDue()
             }
         }
         let arguments = ProcessInfo.processInfo.arguments
@@ -362,8 +368,15 @@ private final class BridgeModel: ObservableObject {
         }
     }
 
+    func refreshIfDue() async {
+        guard connected, mirror.binding != nil, mirror.hasAccess, !waitingForSignIn,
+              Date().timeIntervalSince(lastRefreshAttempt) >= 30 else { return }
+        await refresh()
+    }
+
     func refresh(_ decision: SyncDecision? = nil) async {
         guard notice == nil else { return }
+        lastRefreshAttempt = Date()
         if phone?.mode == .off && phone?.needsUpdate == true { updatePhone() }
         error = nil
         notice = "Refreshing Outlook…"
@@ -1015,9 +1028,7 @@ private struct MeetingView: View {
     @State private var search = ""
 
     private func openInOutlook(_ link: String?) {
-        guard let link, let url = URL(string: link), url.scheme == "https", url.user == nil,
-              let host = url.host?.lowercased(),
-              ["outlook.office365.com", "outlook.office.com", "outlook.live.com", "outlook.cloud.microsoft"].contains(host) else { return }
+        guard let url = MacEventURL.outlook(link) else { return }
         NSWorkspace.shared.open(url)
     }
 
@@ -1117,7 +1128,19 @@ private final class BridgeAppDelegate: NSObject, NSApplicationDelegate {
     let model = BridgeModel()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(self, selector: #selector(refreshOnWake), name: NSWorkspace.didWakeNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(appActivated(_:)), name: NSWorkspace.didActivateApplicationNotification, object: nil)
         Task { await model.start() }
+    }
+
+    @objc private func refreshOnWake() {
+        Task { await model.refreshIfDue() }
+    }
+
+    @objc private func appActivated(_ notification: Notification) {
+        let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        if app?.bundleIdentifier == "com.apple.iCal" { refreshOnWake() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

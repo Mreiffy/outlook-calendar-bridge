@@ -64,7 +64,7 @@ sdk=$(/usr/bin/xcrun --sdk macosx --show-sdk-path)
 for slice in "${slices[@]}"; do
   /usr/bin/xcrun swiftc -O -parse-as-library -swift-version 5 -sdk "$sdk" \
     -target "$slice-apple-macosx$minimum" "$source_root/macos/OutlookCalendarBridge.swift" \
-    "$source_root/macos/CalendarMirror.swift" "$source_root/macos/TwoWayCalendar.swift" \
+    "$source_root/macos/CalendarMirror.swift" "$source_root/macos/MacEventLinks.swift" "$source_root/macos/TwoWayCalendar.swift" \
     "$source_root/macos/ConnectionTest.swift" "$source_root/macos/PhoneCalendar.swift" "$source_root/macos/PhonePairing.swift" \
     -o "$work/OutlookCalendarBridge-$slice"
 done

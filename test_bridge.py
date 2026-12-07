@@ -1,4 +1,5 @@
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -48,10 +49,29 @@ class BridgeTest(unittest.TestCase):
         private, = bridge.normalize_events([event(
             sensitivity="private", subject="Confidential title",
             location={"displayName": "Confidential room"}, showAs="free",
+            webLink="https://outlook.office.com/private", onlineMeeting={"joinUrl": "https://example.org/private"},
         )])
         self.assertEqual(private["title"], "Private event")
         self.assertIsNone(private["location"])
+        self.assertIsNone(private["link"])
+        self.assertIsNone(private["joinLink"])
         self.assertTrue(private["free"])
+
+    def test_rescheduled_occurrence_keeps_identity_and_refreshes_links_in_both_modes(self):
+        item = event(webLink="https://outlook.office.com/calendar/item",
+                     onlineMeeting={"joinUrl": "https://teams.microsoft.com/meet/example"})
+        moved = {**item, "start": {"dateTime": "2026-12-02T16:00:00", "timeZone": "UTC"},
+                 "onlineMeeting": {"joinUrl": "https://teams.microsoft.com/meet/updated"}}
+        for writable in (False, True):
+            old, = bridge.normalize_events([item], writable)
+            new, = bridge.normalize_events([moved], writable)
+            self.assertEqual(old["uid"], new["uid"])
+            self.assertEqual(new["start"], "20261202T160000Z")
+            self.assertEqual(new["link"], item["webLink"])
+            self.assertEqual(new["joinLink"], moved["onlineMeeting"]["joinUrl"])
+            hidden, = bridge.normalize_events([{**item, "sensitivity": "private"}], writable)
+            self.assertIsNone(hidden["joinLink"])
+            self.assertIsNone(hidden["link"])
 
     def test_all_day_keeps_dates_and_exclusive_end(self):
         data, = bridge.normalize_events([event(
@@ -85,6 +105,23 @@ class BridgeTest(unittest.TestCase):
                     bridge.update_snapshot(settings)
                 self.assertEqual(bridge.read_json(snapshot)["events"], [])
                 self.assertEqual(bridge.read_json(status)["events"], 0)
+
+    def test_fetch_timeout_keeps_snapshot_until_the_next_successful_read(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.multiple(bridge, STATE=root, SNAPSHOT=root / "events", STATUS=root / "status", CONFIG=root / "config"):
+                settings = {"account": "demo@example.com", "tenant": "test"}
+                with patch.object(bridge, "graph_events", return_value=[event()]):
+                    bridge.update_snapshot(settings)
+                before = bridge.SNAPSHOT.read_bytes()
+                with patch.object(bridge.subprocess, "run", side_effect=subprocess.TimeoutExpired("pwsh", 90)):
+                    with self.assertRaisesRegex(bridge.BridgeError, "Outlook calendar request timed out"):
+                        bridge.update_snapshot(settings)
+                self.assertEqual(bridge.SNAPSHOT.read_bytes(), before)
+                with patch.object(bridge, "graph_events", return_value=[event(subject="Rescheduled")]):
+                    bridge.update_snapshot(settings)
+                self.assertNotIn("error", bridge.read_json(bridge.STATUS))
+                self.assertEqual(bridge.read_json(bridge.SNAPSHOT)["events"][0]["title"], "Rescheduled")
 
     def test_retire_subscription_keeps_microsoft_settings_and_removes_local_feed(self):
         with TemporaryDirectory() as directory:

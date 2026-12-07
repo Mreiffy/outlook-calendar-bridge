@@ -18,6 +18,7 @@ struct OutlookSnapshot: Decodable {
         let kind: String?
         let version: String?
         let link: String?
+        let joinLink: String?
         let response: String?
         let meeting: Bool?
 
@@ -132,17 +133,18 @@ final class CalendarMirror {
             let formatter = event.allDay ? day : utc
             guard let eventStart = formatter.date(from: event.start),
                   let eventEnd = formatter.date(from: event.end),
-                  event.uid.count == 64, event.uid.allSatisfy({ "0123456789abcdef".contains($0) }),
-                  let marker = URL(string: "x-outlook-calendar-bridge://event/\(event.uid)") else {
+                  MacEventURL.isUID(event.uid) else {
                 throw CalendarMirrorError.invalidSnapshot
             }
             let finish = event.allDay && eventEnd <= eventStart
                 ? Calendar.current.date(byAdding: .day, value: 1, to: eventStart) ?? eventStart
                 : max(eventStart, eventEnd)
-            return (event: event, start: eventStart, end: finish, marker: marker)
+            return (event: event, start: eventStart, end: finish)
         }
 
-        let calendar = try managedCalendar()
+        store.reset()
+        let calendar = try linkedCalendar()
+        var links = try eventLinks(in: calendar, account: snapshot.accountKey)
         var windows = [(start, end)]
         if let previous = binding, let oldStart = previous.start, let oldEnd = previous.end,
            oldStart != start || oldEnd != end {
@@ -152,39 +154,45 @@ final class CalendarMirror {
         var seenIDs = Set<String>()
         var copies: [String: EKEvent] = [:]
         var duplicates: [EKEvent] = []
+        func collect(_ event: EKEvent) {
+            let id = event.calendarItemIdentifier
+            guard seenIDs.insert(id).inserted, let uid = links.uid(id: id, url: event.url) else { return }
+            if copies[uid] == nil { copies[uid] = event }
+            else { duplicates.append(event) }
+        }
         for (from, to) in windows {
             let predicate = store.predicateForEvents(
                 withStart: from.addingTimeInterval(-172_800),
                 end: to.addingTimeInterval(172_800),
                 calendars: [calendar]
             )
-            for event in store.events(matching: predicate) {
-                guard let marker = event.url, marker.scheme == "x-outlook-calendar-bridge",
-                      marker.host == "event", seenIDs.insert(event.calendarItemIdentifier).inserted else {
-                    continue
-                }
-                let uid = String(marker.path.dropFirst())
-                if copies[uid] == nil {
-                    copies[uid] = event
-                } else {
-                    duplicates.append(event)
-                }
+            for event in store.events(matching: predicate) { collect(event) }
+        }
+        var retired = Set<String>()
+        for id in links.entries.keys where !seenIDs.contains(id) {
+            if let copy = store.calendarItem(withIdentifier: id) as? EKEvent,
+               copy.calendar.calendarIdentifier == calendar.calendarIdentifier {
+                collect(copy)
+            } else {
+                retired.insert(id)
             }
         }
 
         var changed = false
+        var pairs: [(OutlookSnapshot.Event, EKEvent)] = []
         do {
             for record in records {
                 let source = record.event
                 let older = copies.removeValue(forKey: source.uid)
                 let event = older ?? EKEvent(eventStore: store)
+                pairs.append((source, event))
                 let availability: EKEventAvailability? = source.free
                     ? (calendar.supportedEventAvailabilities.contains(.free) ? .free : nil)
                     : (calendar.supportedEventAvailabilities.contains(.busy) ? .busy : nil)
 
                 if older == nil {
                     event.calendar = calendar
-                    event.url = record.marker
+                    event.url = try MacEventURL.provisional(source.uid)
                 } else if event.title == source.title && event.location == source.location
                             && event.startDate == record.start && event.endDate == record.end
                             && event.isAllDay == source.allDay
@@ -202,10 +210,12 @@ final class CalendarMirror {
                 changed = true
             }
             for event in Array(copies.values) + duplicates {
+                retired.insert(event.calendarItemIdentifier)
                 try store.remove(event, span: .thisEvent, commit: false)
                 changed = true
             }
             if changed { try store.commit() }
+            try links.publish(pairs, removing: retired, at: dataURL("mac-event-links.json"), store: store)
         } catch {
             store.reset()
             throw CalendarMirrorError.eventUpdate(error as NSError)
