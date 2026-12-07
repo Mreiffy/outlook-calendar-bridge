@@ -86,6 +86,17 @@ def event_date(value, original_zone, all_day):
     return date.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
+def outlook_reminder(event):
+    enabled = event.get("isReminderOn")
+    if enabled is False:
+        return {"minutesBeforeStart": None}
+    minutes = event.get("reminderMinutesBeforeStart")
+    if enabled is True and type(minutes) is int and 0 <= minutes <= 2**31 - 1:
+        return {"minutesBeforeStart": minutes}
+    # Missing Graph fields leave the existing Apple alert alone.
+    return None
+
+
 def normalize_events(events, writable=False):
     normalized = {}
     for event in events:
@@ -102,6 +113,7 @@ def normalize_events(events, writable=False):
             "end": event_date(event["end"], event.get("originalEndTimeZone"), all_day),
             "allDay": all_day,
             "free": event.get("showAs") == "free",
+            "reminder": outlook_reminder(event),
             "link": None if private else event.get("webLink"),
             "joinLink": None if private else (event.get("onlineMeeting") or {}).get("joinUrl"),
         }

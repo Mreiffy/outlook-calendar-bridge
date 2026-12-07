@@ -1,3 +1,4 @@
+import EventKit
 import Foundation
 
 @main
@@ -9,7 +10,7 @@ struct PhoneCalendarCheck {
         {"accountKey":"sample","windowStart":"2026-12-01T00:00:00Z","windowEnd":"2026-12-31T00:00:00Z",
          "fetchedAt":"2026-12-01T01:00:00Z","events":[
           {"uid":"\(key)","title":"Sample roadmap","location":"Sample room","start":"20261204","end":"20261204",
-           "allDay":true,"free":false,"link":"https://example.org/meeting","meeting":true},
+           "allDay":true,"free":false,"reminder":{"minutesBeforeStart":15},"link":"https://example.org/meeting","meeting":true},
           {"uid":"\(free)","title":"Sample free time","start":"20261205T100000Z","end":"20261205T103000Z","allDay":false,"free":true}]}
         """.utf8))
         let state = PhoneCalendarState(account: "sample", mode: .details)
@@ -23,6 +24,38 @@ struct PhoneCalendarCheck {
         precondition(fields.title == "Busy" && fields.location == nil && fields.allDay)
         precondition(fields.start == "20261204" && fields.end == "20261205")
         precondition(details.rows[id]?.title == "Sample roadmap" && details.rows[id]?.location == "Sample room")
+        let fifteen = OutlookReminder(minutesBeforeStart: 15)
+        precondition(fields.reminder == fifteen && details.rows[id]?.reminder == fifteen)
+        precondition(snapshot.events[1].reminder == nil)
+        let store = EKEventStore()
+        let event = EKEvent(eventStore: store)
+        event.startDate = Date(timeIntervalSince1970: 2_000_000_000)
+        event.endDate = event.startDate.addingTimeInterval(3600)
+        event.alarms = [EKAlarm(absoluteDate: event.startDate)]
+        precondition(OutlookReminder(alarms: event.alarms) == nil)
+        for minutes: UInt32 in [15, 15, 10, 30, 0, 1440] {
+            let reminder = OutlookReminder(minutesBeforeStart: minutes)
+            reminder.apply(to: event)
+            precondition(event.alarms?.count == 1 && event.alarms?.first?.absoluteDate == nil)
+            precondition(event.alarms?.first?.relativeOffset == -TimeInterval(minutes) * 60)
+            precondition(OutlookReminder(alarms: event.alarms) == reminder)
+        }
+        fifteen.apply(to: event)
+        event.startDate = event.startDate.addingTimeInterval(1800)
+        precondition(event.alarms?.first?.relativeOffset == -900)
+        snapshot.events[1].reminder?.apply(to: event)
+        precondition(OutlookReminder(alarms: event.alarms) == fifteen)
+        let disabled = try JSONDecoder().decode(OutlookReminder.self, from: Data(#"{"minutesBeforeStart":null}"#.utf8))
+        disabled.apply(to: event)
+        precondition(OutlookReminder(alarms: event.alarms) == disabled && !event.hasAlarms)
+        func withReminder(_ setting: OutlookReminder?) -> CalendarFields {
+            CalendarFields(title: fields.title, location: fields.location, start: fields.start, end: fields.end,
+                           allDay: fields.allDay, free: fields.free, reminder: setting)
+        }
+        precondition(!fields.matches(withReminder(disabled)))
+        precondition(!fields.matches(withReminder(OutlookReminder(minutesBeforeStart: 10))))
+        precondition(fields.matches(withReminder(nil)))
+        precondition(!withReminder(nil).matches(fields))
         precondition(![key, free].contains(id))
         let marker = busy.marker(for: id)
         precondition(PhoneProjection.key(marker, namespace: state.namespace) == id)

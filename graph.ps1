@@ -116,7 +116,7 @@ try {
             if (-not $reply.ok -and -not $reply.stale) { break }
         }
     } else {
-        $fields = 'id,subject,start,end,isAllDay,isCancelled,location,sensitivity,showAs,originalStartTimeZone,originalEndTimeZone,webLink,onlineMeeting'
+        $fields = 'id,subject,start,end,isAllDay,isCancelled,location,sensitivity,showAs,originalStartTimeZone,originalEndTimeZone,webLink,onlineMeeting,isReminderOn,reminderMinutesBeforeStart'
         if ($WriteAccess) { $fields += ',changeKey,type,isOrganizer,attendees,responseStatus,transactionId' }
         $startQuery = [Uri]::EscapeDataString($Start)
         $endQuery = [Uri]::EscapeDataString($End)

@@ -2,7 +2,7 @@
 
 See your Microsoft 365 work or school calendar in Apple Calendar on your Mac. The bridge adds a calendar called **Outlook (On My Mac)** and keeps it up to date while the app is running.
 
-**[Download v0.5.1 for Mac (.dmg)](https://github.com/Mreiffy/outlook-calendar-bridge/releases/download/v0.5.1/Outlook-Calendar-Bridge.dmg)** · macOS 14 or later · Apple silicon and Intel
+**[Download v0.5.2 for Mac (.dmg)](https://github.com/Mreiffy/outlook-calendar-bridge/releases/download/v0.5.2/Outlook-Calendar-Bridge.dmg)** · macOS 14 or later · Apple silicon and Intel
 
 To see the same Outlook events on your phone, [connect Apple Calendar on iPhone](#connect-apple-calendar-on-iphone).
 
@@ -18,13 +18,15 @@ To see the same Outlook events on your phone, [connect Apple Calendar on iPhone]
 
 Open an event in **Outlook (On My Mac)** and click its URL to join the online meeting. When Microsoft supplies only an Outlook link, the URL opens the original appointment in Outlook on the web. The next successful sync updates links on existing events. Private events keep their links hidden.
 
+Apple Calendar copies each event’s Outlook reminder to your Mac and to events mirrored on iPhone. A 15-minute reminder follows the meeting if it moves. Change the reminder or turn it off in Outlook and the next sync updates the existing copies. To receive alerts, allow Calendar notifications on each device.
+
 The calendar icon in the Mac menu bar shows the last successful sync. Use **Sync Now** for an immediate refresh. The bridge checks about once a minute while your Mac is awake and the app is running. It also checks when your Mac wakes or you return to Apple Calendar. A timed-out request retries automatically. If the bridge shows **Open at Login**, click it to enable background sync after restarting your Mac.
 
 ## Connect Apple Calendar on iPhone
 
 To view Outlook events from the bridge on your iPhone, open **iPhone Calendar…** in the Mac app. Choose what your organization allows you to keep in iCloud, then click **Save**. This option starts off.
 
-- **Busy times only** displays occupied Outlook time as **Busy**.
+- **Busy times only** displays occupied Outlook time and its reminder as **Busy**.
 - **Event details** includes titles, times and locations. Private, personal and confidential items keep their details hidden. Both options omit guests, notes and Outlook links.
 
 1. On your iPhone, use the same Apple Account as your Mac. In **Calendar → Calendars → Add Calendar → Add Calendar**, create a private calendar under **iCloud** with the exact name shown by the bridge.

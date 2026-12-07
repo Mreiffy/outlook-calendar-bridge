@@ -28,6 +28,16 @@ def capture(items, **updates):
 
 
 class TwoWayTest(unittest.TestCase):
+    def test_outlook_reminder_only_change_updates_existing_mac_copy(self):
+        row = event(reminder={"minutesBeforeStart": 15})
+        saved = ledger(row)
+        native = capture({"mac-e": copy(row, reminder=row["reminder"])})
+        updated = {**row, "version": "v2", "reminder": {"minutesBeforeStart": None}}
+        plan = sync.reconcile(native, saved, [updated], {})
+        self.assertEqual(plan["apply"], [{"uid": "e", "localId": "mac-e"}])
+        self.assertEqual(plan["mutations"], [])
+        self.assertEqual(plan["issues"], [])
+
     def test_upgrade_adopts_markers_and_never_deletes_missing_legacy_copies(self):
         row = event()
         plan = sync.reconcile(capture({"copy": copy(row)}), {}, [row], {})

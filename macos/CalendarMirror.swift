@@ -6,6 +6,31 @@ struct CalendarMirrorSummary {
     let count: Int
 }
 
+struct OutlookReminder: Codable, Equatable {
+    // An absent reminder object means Outlook supplied no setting. An object with no lead time means Off.
+    let minutesBeforeStart: UInt32?
+
+    init(minutesBeforeStart: UInt32?) {
+        self.minutesBeforeStart = minutesBeforeStart
+    }
+
+    init?(alarms: [EKAlarm]?) {
+        guard let alarm = alarms?.first else {
+            self.init(minutesBeforeStart: nil)
+            return
+        }
+        guard alarms?.count == 1, alarm.absoluteDate == nil, alarm.proximity == .none,
+              alarm.structuredLocation == nil, alarm.type == .display || alarm.type == .audio,
+              let minutes = UInt32(exactly: -alarm.relativeOffset / 60) else { return nil }
+        self.init(minutesBeforeStart: minutes)
+    }
+
+    func apply(to event: EKEvent) {
+        guard event.isNew || Self(alarms: event.alarms) != self else { return }
+        event.alarms = minutesBeforeStart.map { [EKAlarm(relativeOffset: -TimeInterval($0) * 60)] } ?? []
+    }
+}
+
 struct OutlookSnapshot: Decodable {
     struct Event: Decodable {
         let uid: String
@@ -15,6 +40,7 @@ struct OutlookSnapshot: Decodable {
         let end: String
         let allDay: Bool
         let free: Bool
+        let reminder: OutlookReminder?
         let kind: String?
         let version: String?
         let link: String?
@@ -23,7 +49,8 @@ struct OutlookSnapshot: Decodable {
         let meeting: Bool?
 
         var values: CalendarFields {
-            CalendarFields(title: title, location: location, start: start, end: end, allDay: allDay, free: free)
+            CalendarFields(title: title, location: location, start: start, end: end, allDay: allDay,
+                           free: free, reminder: reminder)
         }
     }
 
@@ -196,6 +223,7 @@ final class CalendarMirror {
                 } else if event.title == source.title && event.location == source.location
                             && event.startDate == record.start && event.endDate == record.end
                             && event.isAllDay == source.allDay
+                            && (source.reminder == nil || OutlookReminder(alarms: event.alarms) == source.reminder)
                             && (availability == nil || event.availability == availability) {
                     continue
                 }
@@ -206,6 +234,7 @@ final class CalendarMirror {
                 event.startDate = record.start
                 event.endDate = record.end
                 if let availability { event.availability = availability }
+                source.reminder?.apply(to: event)
                 try store.save(event, span: .thisEvent, commit: false)
                 changed = true
             }

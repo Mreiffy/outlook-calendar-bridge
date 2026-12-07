@@ -21,7 +21,7 @@ enum PhoneMode: String, Codable, CaseIterable, Identifiable {
         case .busy:
             guard !event.free else { return nil }
             return CalendarFields(title: "Busy", location: nil, start: event.start, end: event.end,
-                                  allDay: event.allDay, free: false)
+                                  allDay: event.allDay, free: false, reminder: event.reminder)
         case .details: return event.values
         }
     }
@@ -196,7 +196,6 @@ extension CalendarMirror {
                     (state.mode == .busy && event.structuredLocation != nil) {
                     event.structuredLocation = nil
                     event.notes = nil
-                    event.alarms = []
                     try dates.update(event, fields: fields)
                     try store.save(event, span: .thisEvent, commit: false)
                     changed = true
@@ -323,7 +322,7 @@ struct PhoneProjection {
                     throw CalendarMirrorError.invalidSnapshot
                 }
                 fields = CalendarFields(title: fields.title, location: fields.location, start: fields.start,
-                                        end: day.string(from: end), allDay: true, free: fields.free)
+                                        end: day.string(from: end), allDay: true, free: fields.free, reminder: fields.reminder)
             }
             let digest = HMAC<SHA256>.authenticationCode(for: Data(event.uid.utf8), using: salt)
             let key = Data(digest).map { String(format: "%02x", $0) }.joined()

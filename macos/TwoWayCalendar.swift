@@ -8,10 +8,12 @@ struct CalendarFields: Codable, Equatable {
     let end: String
     let allDay: Bool
     let free: Bool?
+    let reminder: OutlookReminder?
 
     func matches(_ outlook: CalendarFields) -> Bool {
         title == outlook.title && location == outlook.location && start == outlook.start
             && end == outlook.end && allDay == outlook.allDay && (free == nil || free == outlook.free)
+            && (outlook.reminder == nil || reminder == outlook.reminder)
     }
 }
 
@@ -125,7 +127,8 @@ struct CalendarDates {
             && event.calendar.supportedEventAvailabilities.contains(.busy)
         return CalendarFields(title: event.title ?? "", location: event.location.flatMap { $0.isEmpty ? nil : $0 },
                               start: format.string(from: event.startDate), end: format.string(from: event.endDate),
-                              allDay: event.isAllDay, free: canSetAvailability ? event.availability == .free : nil)
+                              allDay: event.isAllDay, free: canSetAvailability ? event.availability == .free : nil,
+                              reminder: OutlookReminder(alarms: event.alarms))
     }
 
     func update(_ event: EKEvent, from row: OutlookSnapshot.Event) throws {
@@ -146,6 +149,7 @@ struct CalendarDates {
         if let free = fields.free, event.calendar.supportedEventAvailabilities.contains(free ? .free : .busy) {
             event.availability = free ? .free : .busy
         }
+        fields.reminder?.apply(to: event)
     }
 }
 
