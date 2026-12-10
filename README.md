@@ -1,8 +1,8 @@
 # Outlook Calendar Bridge
 
-See your Microsoft 365 work or school calendar in Apple Calendar on your Mac. The bridge adds a calendar called **Outlook (On My Mac)** and keeps it up to date while the app is running.
+See your Microsoft 365 work or school calendar in Apple Calendar on your Mac. The bridge adds a calendar called **Outlook (On My Mac)** and keeps it up to date while the app is running. You can also use your Apple calendars to reserve private Busy time in Outlook.
 
-**[Download v0.6.0 for Mac (.dmg)](https://raw.githubusercontent.com/Mreiffy/outlook-calendar-bridge/c921dea59d13e1e9e62c23db4e3c79990a696cf9/Outlook-Calendar-Bridge.dmg)** · macOS 14 or later · Apple silicon and Intel
+**[Download v0.6.0 for Mac (.dmg)](https://github.com/Mreiffy/outlook-calendar-bridge/releases/download/v0.6.0/Outlook-Calendar-Bridge.dmg)** · macOS 14 or later · Apple silicon and Intel
 
 To see the same Outlook events on your phone, [connect Apple Calendar on iPhone](#connect-apple-calendar-on-iphone).
 
