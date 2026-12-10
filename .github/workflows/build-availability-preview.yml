@@ -1,0 +1,43 @@
+name: Build the 0.6.0 preview
+on:
+  push:
+    branches: [build/availability-0.6.0]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d4f282d5fbef436d936c74d357477334e8667fc3
+          persist-credentials: false
+      - name: Install the universal Python build runtime
+        run: |
+          curl --fail --silent --show-error --location --retry 2 https://www.python.org/ftp/python/3.13.9/python-3.13.9-macos11.pkg -o "$RUNNER_TEMP/python.pkg"
+          pkgutil --check-signature "$RUNNER_TEMP/python.pkg" > "$RUNNER_TEMP/python-signature"
+          grep -F 'Developer ID Installer: Python Software Foundation (BMM5U3QVKW)' "$RUNNER_TEMP/python-signature"
+          sudo installer -pkg "$RUNNER_TEMP/python.pkg" -target /
+          /Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13 -m venv "$RUNNER_TEMP/bridge-venv"
+          "$RUNNER_TEMP/bridge-venv/bin/python" -m pip install 'PyInstaller==6.22.3'
+      - name: Test and build
+        run: |
+          export BUILD_PYTHON="$RUNNER_TEMP/bridge-venv/bin/python" BRIDGE_ARCH=universal2
+          "$BUILD_PYTHON" -m unittest discover -q
+          bash macos/build.sh
+          codesign --verify --deep --strict 'dist/Outlook Calendar Bridge.app'
+          lipo -verify_arch arm64 x86_64 'dist/Outlook Calendar Bridge.app/Contents/MacOS/OutlookCalendarBridge'
+          lipo -verify_arch arm64 x86_64 'dist/Outlook Calendar Bridge.app/Contents/Helpers/bridge-helper'
+          mv dist/Outlook-Calendar-Bridge-universal2.dmg dist/Outlook-Calendar-Bridge.dmg
+          hdiutil verify -quiet dist/Outlook-Calendar-Bridge.dmg
+          cd dist
+          shasum -a 256 Outlook-Calendar-Bridge.dmg > SHA256.txt
+          cat SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Outlook-Calendar-Bridge-0.6.0
+          path: |
+            dist/Outlook-Calendar-Bridge.dmg
+            dist/SHA256.txt
+          retention-days: 7
