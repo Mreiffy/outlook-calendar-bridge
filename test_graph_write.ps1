@@ -23,6 +23,11 @@ function Invoke-MgGraphRequest {
         if (-not $Uri.StartsWith('https://graph.microsoft.com/v1.0/me/calendar/events/id?')) {
             throw 'Unexpected target calendar.'
         }
+        if ($fixture.Availability) {
+            return [pscustomobject]@{ '@odata.etag' = $fixture.Version; transactionId = $fixture.Token; subject = 'Busy'
+                sensitivity = 'private'; showAs = 'busy'; isReminderOn = $false; isCancelled = $false
+                isOrganizer = $true; type = 'singleInstance'; attendees = $fixture.Guests; bodyPreview = $fixture.Note }
+        }
         return [pscustomobject]@{ '@odata.etag' = $fixture.Version; isCancelled = $false;
             sensitivity = 'normal'; isOrganizer = $fixture.Organizer; type = 'singleInstance'; attendees = $fixture.Guests
             id = 'id'; transactionId = $fixture.Token }
@@ -35,6 +40,16 @@ function Invoke-MgGraphRequest {
     }
     if ($Body) {
         $payload = $Body | ConvertFrom-Json -AsHashtable
+        if ($fixture.Availability) {
+            $allowed = @('start','end')
+            if ($Method -eq 'POST') {
+                $allowed += @('subject','showAs','sensitivity','isReminderOn','transactionId')
+                if ($payload.subject -cne 'Busy' -or $payload.showAs -ne 'busy' -or $payload.sensitivity -ne 'private' -or
+                    $payload.isReminderOn -ne $false -or $payload.transactionId -cne $fixture.Token) { throw 'Invalid privacy settings.' }
+            }
+            if ($payload.start.timeZone -ne 'UTC' -or $payload.end.timeZone -ne 'UTC' -or
+                (Compare-Object ($allowed | Sort-Object) ($payload.Keys | Sort-Object))) { throw 'Unexpected availability payload.' }
+        }
         if ($payload.attendees) { throw 'Unexpected invited guest.' }
         if ($Uri.EndsWith('/accept') -and $payload.sendResponse -ne $true) { throw 'Wrong response setting.' }
     }
@@ -86,7 +101,22 @@ try {
     $fixture.Token = [guid]::NewGuid().ToString()
     Test-Operation ($probe + @{op='delete'}) $false
     if ($fixture.Calls.Count -ne 6) { throw 'A protected test appointment was changed.' }
-    Write-Output 'Verified appointment writes, RSVPs, test ownership, guest protection and stale-version checks.'
+    $run.Remove('WriteAccess')
+    $run.Availability = $true
+    $fixture.Availability = $true
+    $slot = @{ key=$fixture.Token; start='2026-12-20T12:00:00'; end='2026-12-20T13:00:00' }
+    Test-Operation ($slot + @{op='create'}) $true
+    Test-Operation ($slot + @{op='ensure';id='id'}) $true
+    Test-Operation @{op='delete';key=$fixture.Token;id='id'} $true
+    Test-Operation ($slot + @{op='create';body=@{subject='Personal'}}) $false
+    Test-Operation @{op='delete';key=[guid]::NewGuid().ToString();id='id'} $false
+    $fixture.Guests = @(@{emailAddress=@{name='Test'}})
+    Test-Operation @{op='delete';key=$fixture.Token;id='id'} $false
+    $fixture.Guests = @()
+    $fixture.Note = 'An Outlook edit'
+    Test-Operation ($slot + @{op='ensure';id='id'}) $false
+    if ($fixture.Calls.Count -ne 9) { throw 'A protected Busy appointment was changed.' }
+    Write-Output 'Verified calendar writes, private times-only payloads, Busy block ownership and guest protection.'
 } finally {
     Remove-Item -LiteralPath $infile,$outfile
 }

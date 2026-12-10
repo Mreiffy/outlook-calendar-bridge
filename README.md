@@ -2,7 +2,7 @@
 
 See your Microsoft 365 work or school calendar in Apple Calendar on your Mac. The bridge adds a calendar called **Outlook (On My Mac)** and keeps it up to date while the app is running.
 
-**[Download v0.5.2 for Mac (.dmg)](https://github.com/Mreiffy/outlook-calendar-bridge/releases/download/v0.5.2/Outlook-Calendar-Bridge.dmg)** · macOS 14 or later · Apple silicon and Intel
+**[Download v0.6.0 for Mac (.dmg)](https://github.com/Mreiffy/outlook-calendar-bridge/releases/download/v0.6.0/Outlook-Calendar-Bridge.dmg)** · macOS 14 or later · Apple silicon and Intel
 
 To see the same Outlook events on your phone, [connect Apple Calendar on iPhone](#connect-apple-calendar-on-iphone).
 
@@ -21,6 +21,16 @@ Open an event in **Outlook (On My Mac)** and click its URL to join the online me
 Apple Calendar copies each event’s Outlook reminder to your Mac and to events mirrored on iPhone. A 15-minute reminder follows the meeting if it moves. Change the reminder or turn it off in Outlook and the next sync updates the existing copies. To receive alerts, allow Calendar notifications on each device.
 
 The calendar icon in the Mac menu bar shows the last successful sync. Use **Sync Now** for an immediate refresh. The bridge checks about once a minute while your Mac is awake and the app is running. It also checks when your Mac wakes or you return to Apple Calendar. A timed-out request retries automatically. If the bridge shows **Open at Login**, click it to enable background sync after restarting your Mac.
+
+## Show personal time as Busy in Outlook
+
+In the Mac app, open **Outlook Availability…**, choose **All calendars** or **Choose calendars**, and click **Save**. This option starts off. Microsoft may ask you or your administrator to approve delegated calendar write access. You can use availability sharing with regular two-way editing turned off.
+
+For the year ahead, the bridge reserves each occupied stretch as a private appointment called **Busy** on your primary Outlook calendar. Coworkers checking Scheduling Assistant see the reserved time. Each appointment contains the start and end times, with reminders off. Personal titles, invitees, notes, links, locations and calendar names stay out of Outlook.
+
+**All calendars** includes new calendars, subscriptions, all-day events and events marked Free in Apple Calendar. Overlapping Apple events share one block. The bridge skips its own calendar copies, recognizes existing Outlook meetings, and fills only time that Outlook does not already show as Busy or Out of Office. Moves and cancellations update availability on the next sync while the Mac is awake and the bridge is running. Choose **Off → Save** to remove its upcoming blocks. Outlook appointments you repurpose or invite people to are left for you to review.
+
+The bridge hides these Outlook blocks from its own Mac and iCloud copies. If a device displays both your personal calendar and the Outlook account directly, that device can show the original event and Outlook’s private Busy block side by side.
 
 ## Connect Apple Calendar on iPhone
 
@@ -92,7 +102,7 @@ Click **Enable Two-Way Sync** in the bridge and sign in with the same account. Y
 
 ## What the bridge can access
 
-Each person signs in to their own Microsoft account. View-only mode requests delegated `Calendars.ReadBasic`. Two-way mode requests delegated `Calendars.ReadWrite`. Your Microsoft 365 organization controls consent. Apple’s separate Calendar permission lets the app read back and update its dedicated local calendar.
+Each person signs in to their own Microsoft account. Viewing uses delegated `Calendars.ReadBasic`. Outlook availability and two-way editing each use delegated `Calendars.ReadWrite`. Your Microsoft 365 organization controls consent. Apple’s Calendar permission also lets the bridge read the calendars you select for availability.
 
 The bridge connects directly to Microsoft. Calendar snapshots and sync settings stay in your Mac user account. Turning on iPhone mirroring also copies the selected event fields into your iCloud account. In detail views, private, personal and confidential events appear as **Private event** with the location hidden. The last successful copy stays visible if a refresh fails.
 

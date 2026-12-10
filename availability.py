@@ -1,0 +1,208 @@
+"""Project Apple event intervals into private Outlook availability appointments."""
+
+from datetime import datetime, timezone
+import hashlib
+import unicodedata
+import uuid
+
+
+OFF = {"mode": "off", "calendars": []}
+BATCH = 20
+DAY = 86400
+
+
+def fingerprint(account, value):
+    if not value:
+        return None
+    value = unicodedata.normalize("NFC", value.strip().lower())
+    return hashlib.sha256((account + "\n" + value).encode()).hexdigest()
+
+
+def union(spans):
+    result = []
+    for start, end in sorted(spans):
+        if end <= start:
+            continue
+        if result and start <= result[-1][1]:
+            result[-1] = (result[-1][0], max(result[-1][1], end))
+        else:
+            result.append((start, end))
+    return result
+
+
+def uncovered(personal, occupied):
+    """Both inputs can contain overlapping events, including expanded recurrences."""
+    busy = union(occupied)
+    result = []
+    i = 0
+    for start, end in union(personal):
+        while i < len(busy) and busy[i][1] <= start:
+            i += 1
+        j = i
+        while j < len(busy) and busy[j][0] < end:
+            a, b = busy[j]
+            if a > start:
+                result.append((start, a))
+            start = max(start, b)
+            if start >= end:
+                break
+            j += 1
+        if start < end:
+            result.append((start, end))
+    return result
+
+
+def observed_holds(rows, holds):
+    known_ids = {v["id"]: k for k, v in holds.items() if v.get("id")}
+    observed = {}
+    originals = []
+    for row in rows:
+        token = row.get("token")
+        if token not in holds:
+            if row["id"] in known_ids:
+                raise ValueError("Outlook could not confirm ownership of a Busy block.")
+            originals.append(row)
+            continue
+        record = holds[token]
+        if token in observed or record.get("id", row["id"]) != row["id"]:
+            raise ValueError("Outlook returned conflicting Busy block identifiers.")
+        observed[token] = row
+        record["id"] = row["id"]
+        if row.get("uid"):
+            record["uid"] = row["uid"]
+    return originals, observed
+
+
+def desired_spans(capture, originals, holds, now, known_uids=(), apple_neutral=None):
+    lower, upper = capture["start"], capture["end"]
+    if lower >= upper:
+        raise ValueError("Invalid availability window.")
+    identifiers = set(known_uids)
+    identifiers.update(r["uid"] for r in originals if r.get("uid"))
+    identifiers.update(h["uid"] for h in holds.values() if h.get("uid"))
+    signatures = {(r["start"], r["end"], r["name"]) for r in originals if r.get("name")}
+    appointments = capture["events"]
+    work_calendars = {e["calendar"] for e in appointments if e.get("uid") in identifiers}
+    matches = {}
+    for event in appointments:
+        signature = (event["start"], event["end"], event.get("name"))
+        if not event["neutral"] and signature in signatures:
+            matches.setdefault(event["calendar"], set()).add(signature)
+    work_calendars.update(calendar for calendar, hits in matches.items() if len(hits) > 1)
+    # A native Exchange or subscription copy can use a different UID. Keep a short
+    # local history of our time slots so a delayed copy cannot resurrect a removed hold.
+    shadows = {(h["start"], h["end"]) for h in holds.values()}
+    private_times = {(r["start"], r["end"]) for r in originals if r.get("private")}
+    personal = []
+    if apple_neutral is None:
+        apple_neutral = {}
+    for event in appointments:
+        a, b = event["start"], event["end"]
+        if event.get("uid") in identifiers:
+            continue
+        work_source = event["workSource"] or event["calendar"] in work_calendars
+        if work_source and (a, b, event.get("name")) in signatures:
+            continue
+        local_key = event.get("localKey")
+        if (work_source and event["neutral"] and local_key not in apple_neutral
+                and ((a, b) in shadows or (a, b) in private_times)):
+            continue
+        if b > now and a < upper:
+            personal.append((max(a, lower), min(b, upper)))
+            if local_key and event["neutral"]:
+                apple_neutral[local_key] = max(apple_neutral.get(local_key, 0), b + 30 * DAY)
+    occupied = [(r["start"], r["end"]) for r in originals if r["showAs"] in ("busy", "oof")]
+    return [span for span in uncovered(personal, occupied) if span[1] > now]
+
+
+def iso_time(seconds):
+    return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def plan(capture, rows, holds, now, known_uids=(), apple_neutral=None):
+    originals, observed = observed_holds(rows, holds)
+    wanted = set(desired_spans(capture, originals, holds, now, known_uids, apple_neutral))
+    active = {}
+    for token, hold in list(holds.items()):
+        if hold.get("retired") and token not in observed:
+            if hold["retired"] < now - 40 * DAY:
+                del holds[token]
+            continue
+        if hold["end"] <= now and token not in observed and hold["end"] < now - 40 * DAY:
+            del holds[token]
+            continue
+        if not hold.get("retired"):
+            active.setdefault((hold["start"], hold["end"]), token)
+    for span in sorted(wanted):
+        if span not in active:
+            token = str(uuid.uuid4())
+            holds[token] = {"start": span[0], "end": span[1]}
+            active[span] = token
+    changes = []
+    waiting = 0
+    protected = 0
+    for token, h in holds.items():
+        row = observed.get(token)
+        span = (h["start"], h["end"])
+        keep = span in wanted and active.get(span) == token
+        if h["end"] <= now and (not row or row["end"] <= now):
+            continue
+        if h.get("retired") and not row:
+            continue
+        if row and not row["manageable"]:
+            protected += 1
+            continue
+        if keep and row and span == (row["start"], row["end"]):
+            continue
+        if keep:
+            op = "ensure" if h.get("id") else "create"
+        elif h.get("id"):
+            op = "delete"
+        else:
+            # A POST may have succeeded just before a lost response. Watch for it
+            # after deselection without replaying a creation the user no longer wants.
+            if not h.get("submitted") or h["submitted"] < now - DAY:
+                h["retired"] = now
+            else:
+                waiting += 1
+            continue
+        change = {"op": op, "key": token}
+        if h.get("id"):
+            change["id"] = h["id"]
+        if op != "delete":
+            change.update(start=iso_time(span[0]), end=iso_time(span[1]))
+        changes.append(change)
+    # Publish new availability before removing superseded appointments.
+    changes.sort(key=lambda c: (c["op"] == "delete", holds[c["key"]]["start"], c["key"]))
+    confirmed = sum(1 for span in wanted if active[span] in observed and
+                    observed[active[span]]["manageable"] and
+                    (observed[active[span]]["start"], observed[active[span]]["end"]) == span)
+    return changes, {"blocks": len(wanted), "confirmed": confirmed,
+                     "pending": waiting + len(changes), "protected": protected}
+
+
+def acknowledge(changes, replies, holds, status, now):
+    for change, reply in zip(changes, replies):
+        token = change["key"]
+        if reply.get("key") != token:
+            raise ValueError("Outlook returned an unexpected Busy block receipt.")
+        hold = holds[token]
+        if reply.get("protected"):
+            status["protected"] += 1
+        elif reply.get("ok"):
+            if change["op"] == "delete":
+                hold["retired"] = now
+            elif change["op"] == "create":
+                if not reply.get("id"):
+                    raise ValueError("Outlook did not identify the new Busy block.")
+                hold["id"] = reply["id"]
+        elif reply.get("status") == 404 and change["op"] in ("ensure", "delete"):
+            if change["op"] == "ensure" and now - hold.get("submitted", 0) < 120:
+                continue
+            hold["retired"] = now
+            if change["op"] == "ensure":
+                continue
+        else:
+            status["failed"] = True
+            continue
+        status["pending"] -= 1

@@ -6,6 +6,8 @@ param(
     [Parameter(Mandatory)][string] $End,
     [string] $ModulePath = (Join-Path $PSScriptRoot 'tools/graph/Microsoft.Graph.Authentication.psd1'),
     [switch] $WriteAccess,
+    [switch] $Availability,
+    [switch] $IncludeTransactions,
     [string] $ChangesFile
 )
 
@@ -14,6 +16,54 @@ $ProgressPreference = 'SilentlyContinue'
 $stage = 'Sign-in'
 $graph = 'https://graph.microsoft.com/v1.0'
 $headers = @{ Prefer = 'outlook.timezone="UTC", IdType="ImmutableId"' }
+
+function Invoke-BusyChange($change) {
+    $token = $change.key
+    $op = $change.op
+    if ($token -cnotmatch '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' -or $op -notin @('create','ensure','delete')) {
+        throw 'Invalid Busy block operation.'
+    }
+    foreach ($key in $change.Keys) {
+        if ($key -notin @('key','op','id','start','end')) { throw 'Unexpected Busy block field.' }
+    }
+    $params = @{ Headers = $headers.Clone(); OutputType = 'PSObject' }
+    $uri = "$graph/me/calendar/events"
+    if ($op -ne 'delete') {
+        $format = 'yyyy-MM-ddTHH:mm:ss'
+        $a = [datetime]::ParseExact($change.start, $format, [cultureinfo]::InvariantCulture)
+        $b = [datetime]::ParseExact($change.end, $format, [cultureinfo]::InvariantCulture)
+        if ($b -le $a) { throw 'Invalid Busy block interval.' }
+        $body = @{ start = @{ dateTime = $change.start; timeZone = 'UTC' }
+            end = @{ dateTime = $change.end; timeZone = 'UTC' } }
+    }
+    if ($op -eq 'create') {
+        $body += @{ subject = 'Busy'; showAs = 'busy'; sensitivity = 'private'; isReminderOn = $false; transactionId = $token }
+        $method = 'POST'
+    } else {
+        if (-not $change.id) { throw 'Missing Busy block identifier.' }
+        $uri += '/' + [Uri]::EscapeDataString($change.id)
+        $fields = '?$select=id,transactionId,changeKey,subject,sensitivity,showAs,isReminderOn,isCancelled,isOrganizer,type,attendees,bodyPreview,location'
+        $current = Invoke-MgGraphRequest -Method GET -Uri ($uri + $fields) @params
+        if ($current.transactionId -cne $token -or $current.subject -cne 'Busy' -or $current.sensitivity -ne 'private' -or
+            $current.showAs -ne 'busy' -or $current.isReminderOn -ne $false -or $current.isCancelled -ne $false -or
+            $current.isOrganizer -ne $true -or $current.type -ne 'singleInstance' -or $null -eq $current.attendees -or
+            $current.attendees.Count -ne 0 -or $current.bodyPreview -or $current.location.displayName) {
+            return @{ protected = $true }
+        }
+        $version = $current.'@odata.etag'
+        if (-not $version -and $current.changeKey) { $version = 'W/"' + $current.changeKey + '"' }
+        if (-not $version) { return @{ protected = $true } }
+        $params.Headers['If-Match'] = $version
+        $method = if ($op -eq 'ensure') { 'PATCH' } else { 'DELETE' }
+    }
+    if ($op -ne 'delete') {
+        $params.Body = ConvertTo-Json -InputObject $body -Depth 4 -Compress
+        $params.ContentType = 'application/json'
+    }
+    $response = Invoke-MgGraphRequest -Method $method -Uri $uri @params
+    if ($op -eq 'create' -and -not $response.id) { throw 'Missing Busy block receipt.' }
+    return @{ ok = $true; id = $response.id }
+}
 
 function Invoke-CalendarChange($change) {
     $op = $change.op
@@ -85,12 +135,12 @@ function Invoke-CalendarChange($change) {
 
 try {
     Import-Module $ModulePath -Global
-    $scope = if ($WriteAccess) { 'Calendars.ReadWrite' } else { 'Calendars.ReadBasic' }
+    $scope = if ($WriteAccess -or $Availability) { 'Calendars.ReadWrite' } else { 'Calendars.ReadBasic' }
     # Use the same cached, account-hinted credential on setup and subsequent refreshes.
     $connection = @{ TenantId = $Tenant; LoginHint = $Account; Scopes = $scope; ContextScope = 'CurrentUser'; NoWelcome = $true }
     Connect-MgGraph @connection -ErrorAction Stop
     $context = Get-MgContext
-    if (-not $context -or ($WriteAccess -and $context.Scopes -notcontains $scope)) {
+    if (-not $context -or (($WriteAccess -or $Availability) -and $context.Scopes -notcontains $scope)) {
         throw 'Calendar consent is required.'
     }
     $stage = 'Calendar read'
@@ -101,23 +151,26 @@ try {
     }
     $result = [System.Collections.Generic.List[object]]::new()
     if ($ChangesFile) {
-        if (-not $WriteAccess) { throw 'Calendar write consent is required.' }
+        if (-not ($WriteAccess -or $Availability)) { throw 'Calendar write consent is required.' }
         $stage = 'Calendar write'
-        $changes = Get-Content -Raw -LiteralPath $ChangesFile | ConvertFrom-Json -AsHashtable -NoEnumerate
+        $changes = Get-Content -Raw -LiteralPath $ChangesFile | ConvertFrom-Json -AsHashtable -NoEnumerate -DateKind String
         foreach ($change in $changes) {
             try {
-                $reply = Invoke-CalendarChange $change
+                $reply = if ($Availability) { Invoke-BusyChange $change } else { Invoke-CalendarChange $change }
             } catch {
                 $status = [int]($_.Exception.Response.StatusCode ?? $_.Exception.ResponseStatusCode)
                 $reply = @{ ok = $false; status = $status; stale = $status -in @(404,409,412) }
             }
             $reply.key = $change.key
             $result.Add($reply)
-            if (-not $reply.ok -and -not $reply.stale) { break }
+            if (-not $reply.ok -and -not $reply.stale -and -not ($Availability -and $reply.protected)) { break }
         }
     } else {
         $fields = 'id,subject,start,end,isAllDay,isCancelled,location,sensitivity,showAs,originalStartTimeZone,originalEndTimeZone,webLink,onlineMeeting,isReminderOn,reminderMinutesBeforeStart'
-        if ($WriteAccess) { $fields += ',changeKey,type,isOrganizer,attendees,responseStatus,transactionId' }
+        if ($Availability) {
+            $fields = 'id,iCalUId,subject,start,end,isAllDay,originalStartTimeZone,originalEndTimeZone,isCancelled,showAs,sensitivity,type,isOrganizer,isReminderOn,transactionId'
+        } elseif ($WriteAccess) { $fields += ',changeKey,type,isOrganizer,attendees,responseStatus,transactionId' }
+        elseif ($IncludeTransactions) { $fields += ',transactionId' }
         $startQuery = [Uri]::EscapeDataString($Start)
         $endQuery = [Uri]::EscapeDataString($End)
         $uri = "$graph/me/calendarView?startDateTime=$startQuery&endDateTime=$endQuery&`$top=250&`$select=$fields"

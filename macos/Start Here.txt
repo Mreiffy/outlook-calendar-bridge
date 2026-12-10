@@ -9,6 +9,11 @@ Install Outlook Calendar Bridge
 4. When macOS asks about Calendars, choose Allow Full Access. Open Apple
    Calendar and look for Outlook (On My Mac) in the sidebar.
 
+To block personal time at work, open Outlook Availability in the Mac
+app. Choose All calendars or Choose calendars and click Save. Outlook
+receives private Busy appointments with the times and reminders off.
+This works with regular two-way editing turned off.
+
 First, open Calendar on your iPhone and look for a work meeting by name.
 If your work calendar already shows it, leave the iCloud copy Off.
 If you need a copy, choose iPhone Calendar in the Mac app, select
