@@ -9,7 +9,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           ref: d4f282d5fbef436d936c74d357477334e8667fc3
           persist-credentials: false
@@ -27,8 +27,10 @@ jobs:
           "$BUILD_PYTHON" -m unittest discover -q
           bash macos/build.sh
           codesign --verify --deep --strict 'dist/Outlook Calendar Bridge.app'
-          lipo -verify_arch arm64 x86_64 'dist/Outlook Calendar Bridge.app/Contents/MacOS/OutlookCalendarBridge'
-          lipo -verify_arch arm64 x86_64 'dist/Outlook Calendar Bridge.app/Contents/Helpers/bridge-helper'
+          lipo 'dist/Outlook Calendar Bridge.app/Contents/MacOS/OutlookCalendarBridge' -verify_arch arm64 x86_64
+          lipo 'dist/Outlook Calendar Bridge.app/Contents/Helpers/bridge-helper' -verify_arch arm64 x86_64
+          'dist/Outlook Calendar Bridge.app/Contents/Helpers/bridge-helper' status
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' 'dist/Outlook Calendar Bridge.app/Contents/Info.plist')" = 16
           mv dist/Outlook-Calendar-Bridge-universal2.dmg dist/Outlook-Calendar-Bridge.dmg
           hdiutil verify -quiet dist/Outlook-Calendar-Bridge.dmg
           cd dist
