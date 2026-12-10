@@ -16,6 +16,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import two_way
+import availability
 
 RESOURCES = Path(__file__).resolve().parent
 SUPPORT = Path.home() / "Library" / "Application Support" / "Outlook Calendar Bridge"
@@ -140,7 +141,7 @@ def normalize_events(events, writable=False):
     return [normalized[uid] for uid in sorted(normalized)]
 
 
-def graph_events(settings, interactive, start, end, changes=None):
+def graph_events(settings, interactive, start, end, changes=None, *, availability_only=False):
     with tempfile.TemporaryDirectory(dir=STATE) as tmp:
         output = Path(tmp) / "events.json"
         command = [str(TOOLS / "powershell/pwsh"), "-NoProfile"]
@@ -152,10 +153,14 @@ def graph_events(settings, interactive, start, end, changes=None):
                         "-OutputFile", str(output), "-Start", start, "-End", end])
         env = dict(os.environ, POWERSHELL_TELEMETRY_OPTOUT="1", POWERSHELL_UPDATECHECK="Off",
                    NO_COLOR="1", TERM="dumb")
-        if settings.get("two_way"):
+        if availability_only:
+            command.append("-Availability")
+        elif settings.get("two_way"):
             command.append("-WriteAccess")
+        elif (STATE / "busy-blocks.json").exists():
+            command.append("-IncludeTransactions")
         if changes is not None:
-            if not settings.get("two_way"):
+            if not (settings.get("two_way") or availability_only):
                 raise BridgeError("Enable two-way sync to update Outlook.")
             requests = Path(tmp) / "changes.json"
             write_json(requests, changes)
@@ -192,8 +197,12 @@ def graph_events(settings, interactive, start, end, changes=None):
 def update_snapshot(settings, interactive=False):
     with (STATE / "sync.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if CONFIG.exists() and config().get("two_way"):
-            settings = {**settings, "two_way": True}
+        if CONFIG.exists():
+            saved = config()
+            if saved.get("two_way"):
+                settings = {**settings, "two_way": True}
+            if "busySelection" in saved:
+                settings = {**settings, "busySelection": saved["busySelection"]}
         previous = read_json(STATUS) if STATUS.exists() else {}
         now = datetime.now(UTC)
         attempt = now.isoformat(timespec="seconds")
@@ -236,7 +245,107 @@ def visible_events(settings, interactive, start, end):
     if test:
         raw = [row for row in raw if row.get("id") != test.get("remoteID")
                and row.get("transactionId") != test["token"]]
+    holds = busy_ledger(settings)["holds"]
+    if holds:
+        ids = {h["id"] for h in holds.values() if h.get("id")}
+        raw = [r for r in raw if not ((r["id"] in ids or r.get("transactionId") in holds)
+               and r.get("sensitivity") == "private" and r.get("subject") in (None, "", "Busy", "Private event"))]
     return normalize_events(raw, bool(settings.get("two_way")))
+
+
+def busy_ledger(settings):
+    path = STATE / "busy-blocks.json"
+    owner = account_key(settings)
+    if not path.exists():
+        return {"accountKey": owner, "holds": {}}
+    ledger = read_json(path)
+    if ledger["accountKey"] != owner:
+        raise BridgeError("The Busy blocks belong to a different Outlook account.")
+    return ledger
+
+
+def set_busy_sources(args):
+    with (STATE / "sync.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        settings = config()
+        if args.owner != account_key(settings):
+            raise BridgeError("The Outlook account changed. Reopen Outlook availability.")
+        ids = sorted(set(args.calendar))
+        if (args.mode == "selected") != bool(ids) or any(not i for i in ids):
+            raise BridgeError("Choose at least one Apple calendar.")
+        if args.mode != "off":
+            now = timestamp()
+            # Verify delegated write consent and mailbox ownership without enabling ordinary two-way edits.
+            graph_events(settings, not args.cached, now, now, changes=[], availability_only=True)
+        settings["busySelection"] = {"mode": args.mode, "calendars": ids}
+        write_json(CONFIG, settings)
+
+
+def busy_row(row, owner, local_zone):
+    def seconds(field):
+        value = row[field]
+        if not row.get("isAllDay"):
+            return int(parse_date(value).timestamp())
+        zone = row.get("original" + field.capitalize() + "TimeZone") or local_zone
+        try:
+            timezone_for_day = ZoneInfo(ZONES.get(zone, zone))
+        except (ZoneInfoNotFoundError, ValueError):
+            timezone_for_day = ZoneInfo(local_zone)
+        day = datetime.strptime(event_date(value, zone, True), "%Y%m%d")
+        return int(day.replace(tzinfo=timezone_for_day).timestamp())
+    return {"id": row["id"], "token": row.get("transactionId"),
+            "start": seconds("start"), "end": seconds("end"), "showAs": row.get("showAs"),
+            "name": availability.fingerprint(owner, row.get("subject") or ""),
+            "uid": availability.fingerprint(owner, row.get("iCalUId")),
+            "private": row.get("sensitivity") in ("private", "confidential", "personal"),
+            "manageable": row.get("subject") == "Busy" and row.get("sensitivity") == "private"
+            and row.get("showAs") == "busy" and row.get("isOrganizer") is True
+            and row.get("type") == "singleInstance" and row.get("isReminderOn") is False}
+
+
+def sync_busy(ticket):
+    ticket = str(UUID(ticket))
+    with (STATE / "sync.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        settings = config()
+        owner = account_key(settings)
+        capture = read_json(STATE / f"busy-capture-{ticket}.json")
+        selection = settings.get("busySelection", availability.OFF)
+        if (capture["accountKey"] != owner or capture["selection"] != selection
+                or selection["mode"] == "off" and capture["events"]):
+            raise BridgeError("The availability selection changed. Refresh it before syncing.")
+        now = int(time.time())
+        if not capture["start"] <= now < capture["end"] or abs(now - capture["capturedAt"]) > 300:
+            raise BridgeError("The Apple Calendar availability needs a fresh read.")
+        ledger = busy_ledger(settings)
+        holds = ledger["holds"]
+        if selection["mode"] != "off" or any(not h.get("retired") and h["end"] > now for h in holds.values()):
+            start, end = (datetime.fromtimestamp(capture[k], UTC).isoformat() for k in ("start", "end"))
+            raw = graph_events(settings, False, start, end, availability_only=True)
+            rows = [busy_row(r, owner, capture["zone"]) for r in raw if not r.get("isCancelled")]
+            # Exchange and subscriptions can lag behind cancellations in Outlook.
+            # Retain only local digests to recognize those copies on later refreshes.
+            known = {uid: expiry for uid, expiry in ledger.get("outlookUIDs", {}).items() if expiry > now}
+            known.update({r["uid"]: max(now, r["end"]) + 30 * availability.DAY for r in rows if r.get("uid")})
+            ledger["outlookUIDs"] = known
+            neutral = {key: expiry for key, expiry in ledger.get("appleNeutral", {}).items() if expiry > now}
+            ledger["appleNeutral"] = neutral
+            changes, status = availability.plan(capture, rows, holds, now, known, neutral)
+            batch = changes[:availability.BATCH]
+            for change in batch:
+                if change["op"] == "create":
+                    holds[change["key"]].setdefault("submitted", now)
+            # Save opaque transaction IDs before the first POST, including across timeouts.
+            write_json(STATE / "busy-blocks.json", ledger)
+            if batch:
+                replies = graph_events(settings, False, start, end, changes=batch, availability_only=True)
+                availability.acknowledge(batch, replies, holds, status, now)
+                write_json(STATE / "busy-blocks.json", ledger)
+        else:
+            status = {"blocks": 0, "confirmed": 0, "protected": 0, "pending": 0}
+        status["checked"] = timestamp()
+        write_json(STATE / "busy-status.json", status)
+        return status
 
 
 def run_connection_test(args):
@@ -495,6 +604,12 @@ def main():
     setup.add_argument("--cached", action="store_true", help="Try an existing Microsoft sign-in.")
     writer = commands.add_parser("enable-two-way")
     writer.add_argument("--cached", action="store_true", help="Use a previously granted calendar permission.")
+    busy = commands.add_parser("set-busy-sources")
+    busy.add_argument("--owner", required=True)
+    busy.add_argument("--mode", required=True, choices=("off", "all", "selected"))
+    busy.add_argument("--calendar", action="append", default=[])
+    busy.add_argument("--cached", action="store_true")
+    commands.add_parser("sync-busy").add_argument("--ticket", required=True)
     probe = commands.add_parser("connection-test")
     probe.add_argument("action", choices=("start", "push", "return", "remove", "finish"))
     probe.add_argument("--calendar", required=True)
@@ -516,6 +631,10 @@ def main():
             settings = config()
             status.update(account=settings["account"], accountKey=account_key(settings),
                           twoWay=bool(settings.get("two_way")))
+            status["busySelection"] = settings.get("busySelection", availability.OFF)
+            now = time.time()
+            status["busyCleanup"] = any(not h.get("retired") and h["end"] > now
+                                        for h in busy_ledger(settings)["holds"].values())
             if test := pending_test(settings):
                 status["probe"] = test_handle(test)
         print(json.dumps(status))
@@ -526,6 +645,10 @@ def main():
         print("Two-way calendar permission verified.")
     elif args.command == "sync-two-way":
         sync_two_way()
+    elif args.command == "set-busy-sources":
+        set_busy_sources(args)
+    elif args.command == "sync-busy":
+        print(json.dumps(sync_busy(args.ticket)))
     elif args.command == "retire-subscription":
         retire_subscription()
     else:

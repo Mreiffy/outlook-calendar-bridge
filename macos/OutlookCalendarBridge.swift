@@ -8,6 +8,8 @@ private struct BridgeSnapshot: Decodable {
     let error: String?
     let accountKey: String?
     let twoWay: Bool?
+    let busySelection: BusySelection?
+    let busyCleanup: Bool?
     let probe: ConnectionProbe?
 }
 
@@ -100,7 +102,7 @@ private struct BridgeProcess {
         if message.contains("aadsts53003") {
             return .failed("Your organization blocked sign-in to Microsoft Graph Command Line Tools. Contact your Microsoft 365 administrator.")
         }
-        if ["refresh", "sync-two-way"].contains(operation ?? "") {
+        if ["refresh", "sync-two-way", "sync-busy"].contains(operation ?? "") {
             if message.contains("timed out") {
                 return .failed("Outlook did not respond in time. The bridge will retry automatically.")
             }
@@ -135,6 +137,9 @@ private struct BridgeProcess {
         if operation == "enable-two-way" {
             return "Microsoft has not confirmed write access for this account. After approval, click Enable Two-Way Sync again."
         }
+        if operation == "set-busy-sources" || operation == "sync-busy" {
+            return "Outlook could not confirm availability sync. Check your Microsoft calendar write permission and try again in Outlook Availability."
+        }
         if operation == "sync-two-way" {
             return "Two-way sync could not finish. Your edits are kept on this Mac. Refresh to retry or reconnect to Microsoft."
         }
@@ -149,12 +154,13 @@ private struct BridgeProcess {
 private final class BridgeModel: ObservableObject {
     enum CalendarHelp { case privacy, localCalendar }
     enum Approval: String, Codable {
-        case view, edit
+        case view, edit, availability
 
         var justification: String {
             switch self {
             case .view: return "Please approve delegated Calendars.ReadBasic so I can view my work Outlook calendar in Apple Calendar on my Mac."
             case .edit: return "Please approve delegated Calendars.ReadWrite so I can sync work events between Outlook and Apple Calendar and respond to meeting invitations from my Mac."
+            case .availability: return "Please approve delegated Calendars.ReadWrite so I can show personal appointments as private Busy time in my work calendar and avoid double booking."
             }
         }
     }
@@ -174,6 +180,10 @@ private final class BridgeModel: ObservableObject {
     @Published private(set) var connected = false
     @Published private(set) var twoWay = false
     @Published private(set) var twoWayError: String?
+    @Published private(set) var busySelection = BusySelection()
+    @Published private(set) var busyStatus: BusyStatus?
+    @Published private(set) var busyError: String?
+    private var busyCleanup = false
     @Published private(set) var phone: PhoneCalendarState?
     @Published private(set) var phoneError: String?
     @Published private(set) var issues: [SyncIssue] = []
@@ -228,6 +238,7 @@ private final class BridgeModel: ObservableObject {
     }
 
     func retryButton(for approval: Approval) -> String {
+        if approval == .availability { return "Save in Outlook Availability…" }
         guard connected else { return "Connect Outlook" }
         if approval == .edit && !twoWay { return calendar == nil ? "Enable Calendar Sync" : "Enable Two-Way Sync" }
         return "Reconnect…"
@@ -242,6 +253,7 @@ private final class BridgeModel: ObservableObject {
         if error != nil { return "Sync needs attention" }
         if requiredApproval == .view || (requiredApproval == .edit && twoWay) { return "Microsoft needs admin approval" }
         if !issues.isEmpty { return "Calendar changes need review" }
+        if !twoWay && busySelection.mode != .off { return "Outlook availability is on" }
         if calendar != nil { return twoWay ? "Two-way sync is on" : "View-only sync is on" }
         return connected ? "Finish Apple Calendar setup" : "Connect your Outlook calendar"
     }
@@ -252,7 +264,8 @@ private final class BridgeModel: ObservableObject {
         guard checks[.microsoft]?.state == .passed, checks[.calendar]?.state == .passed,
               checks[.incoming]?.state == .passed else { return "Test My Connection" }
         if checks[.outgoing]?.state == .passed && checks[.cleanup]?.state == .passed { return "Two-way sync is working" }
-        if checks[.outgoing]?.state == .skipped && checks[.cleanup]?.state == .skipped { return "View-only sync is working" }
+        if checks[.outgoing]?.state == .skipped && checks[.cleanup]?.state == .skipped { return "Outlook to Apple Calendar is working" }
+        if busySelection.mode != .off && checks[.outgoing]?.state == .passed { return "Outlook availability is working" }
         return "Test My Connection"
     }
 
@@ -263,12 +276,24 @@ private final class BridgeModel: ObservableObject {
     private var phoneSetupLoop: Task<Void, Never>?
     private let legacyKey = "retiredLocalSubscription"
 
+    private var verifyingBusyChanges: Bool {
+        guard let status = busyStatus, busyError == nil, status.failed != true, status.protected == 0 else { return false }
+        return status.pending > 0 || status.confirmed != status.blocks
+    }
+
     func start() async {
         guard !runningFromInstaller, refreshLoop == nil else { return }
         refreshLoop = Task { [weak self] in
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(60)) } catch { return }
-                await self?.refreshIfDue()
+                let seconds = self?.verifyingBusyChanges == true ? 10 : 60
+                do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+                guard let self else { return }
+                if self.verifyingBusyChanges && Date().timeIntervalSince(self.lastRefreshAttempt) < 60 {
+                    if self.notice == nil {
+                        await self.updateBusy()
+                        self.notice = nil
+                    }
+                } else { await self.refreshIfDue() }
             }
         }
         let arguments = ProcessInfo.processInfo.arguments
@@ -293,6 +318,9 @@ private final class BridgeModel: ObservableObject {
         if runTest { await testConnection() }
         if arguments.contains("--enable-iphone-busy"), connected {
             updatePhone(choosing: .busy)
+        }
+        if arguments.contains("--enable-busy-all"), connected {
+            await setBusy(BusySelection(mode: .all))
         }
     }
 
@@ -395,6 +423,44 @@ private final class BridgeModel: ObservableObject {
         }
     }
 
+    func busyChoices() throws -> [BusyCalendarChoice] { try mirror.availabilityChoices() }
+
+    func setBusy(_ selection: BusySelection) async {
+        guard connected, notice == nil else { return }
+        busyError = nil
+        requestedApproval = .availability
+        notice = selection.mode == .off ? "Turning off Outlook availability…" : "Checking Microsoft calendar write access…"
+        defer { notice = nil; requestedApproval = nil }
+        do {
+            if selection.mode != .off { try await mirror.requestAccess() }
+            var args = ["set-busy-sources", "--owner", accountKey, "--mode", selection.mode.rawValue]
+            for id in selection.calendars.sorted() { args += ["--calendar", id] }
+            _ = try await process.output(args)
+            if selection.mode != .off { authorized(.availability) }
+            if selection.mode == .off && requiredApproval == .availability { clearApproval() }
+            try await loadAccount()
+            await updateBusy()
+            registerAtLogin()
+        } catch {
+            busyError = error.localizedDescription
+            if let failure = error as? BridgeProcessError, case .adminApprovalRequired = failure { report(failure) }
+        }
+    }
+
+    private func updateBusy() async {
+        guard busySelection.mode != .off || busyCleanup else { return }
+        do {
+            let ticket = UUID()
+            let file = try mirror.captureAvailability(account: accountKey, selection: busySelection, ticket: ticket)
+            defer { try? FileManager.default.removeItem(at: file) }
+            notice = "Updating private Busy time in Outlook…"
+            let json = try await process.output(["sync-busy", "--ticket", ticket.uuidString.lowercased()])
+            busyStatus = try JSONDecoder().decode(BusyStatus.self, from: Data(json.utf8))
+            busyCleanup = busySelection.mode != .off || (busyStatus?.pending ?? 0) > 0 || (busyStatus?.protected ?? 0) > 0
+            busyError = nil
+        } catch { busyError = error.localizedDescription }
+    }
+
     func updatePhone(choosing mode: PhoneMode? = nil, action: PhoneAction = .check) {
         do {
             phone = try mirror.syncPhone(account: accountKey, choosing: mode, action: action)
@@ -443,6 +509,8 @@ private final class BridgeModel: ObservableObject {
             if let saved = approvalReminder, !saved.matches(account) { clearApproval() }
             accountKey = state.accountKey ?? ""
             twoWay = state.twoWay == true
+            busySelection = state.busySelection ?? BusySelection()
+            busyCleanup = state.busyCleanup == true
             connected = true
         } else if state.error != nil && requiredApproval == nil {
             error = "Outlook is waiting to connect. Sign in to try again."
@@ -450,6 +518,7 @@ private final class BridgeModel: ObservableObject {
     }
 
     private func syncCalendar(_ decision: SyncDecision? = nil) async throws {
+        await updateBusy()
         if let probe = pendingProbe { try? await cleanProbe(probe) }
         if twoWay {
             notice = "Syncing Apple Calendar and Outlook…"
@@ -475,7 +544,7 @@ private final class BridgeModel: ObservableObject {
 
     private func authorized(_ scope: Approval) {
         if scope == .edit || !twoWay { waitingForSignIn = false }
-        guard let requiredApproval, requiredApproval == .view || scope == .edit else { return }
+        guard let requiredApproval, requiredApproval == .view || requiredApproval == scope || scope == .edit else { return }
         clearApproval()
     }
 
@@ -589,8 +658,16 @@ private final class BridgeModel: ObservableObject {
         }
         guard access else { return }
         if !twoWay {
-            checks[.outgoing] = .init(.skipped, "View-only mode. Enable Two-Way Sync to test writes.")
-            checks[.cleanup] = .init(.skipped, "View-only testing uses your existing calendar copy.")
+            checks[.outgoing] = .init(.skipped, "Calendar editing is off.")
+            checks[.cleanup] = .init(.skipped, "This check uses your existing calendar events.")
+            if busySelection.mode != .off || busyCleanup {
+                await updateBusy()
+                if let busyError { checks[.outgoing] = .init(.action, busyError) }
+                else if let status = busyStatus {
+                    let complete = status.pending == 0 && status.protected == 0 && status.confirmed == status.blocks && status.failed != true
+                    checks[.outgoing] = .init(complete ? .passed : .action, status.message)
+                }
+            }
             do {
                 checks[.incoming] = .init(.running, "Comparing the Outlook download with Apple Calendar…")
                 try await applyCalendar()
@@ -646,6 +723,7 @@ private struct SetupView: View {
     @ObservedObject var model: BridgeModel
     @State private var showMeetings = false
     @State private var showPhone = ProcessInfo.processInfo.arguments.contains("--show-iphone-setup")
+    @State private var showAvailability = ProcessInfo.processInfo.arguments.contains("--show-availability")
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -753,6 +831,13 @@ private struct SetupView: View {
                              retryButton: model.retryButton(for: approval))
             }
             if model.calendar != nil || model.phone != nil || model.phoneError != nil {
+                if model.calendar != nil {
+                    HStack {
+                        Button { showAvailability = true } label: { Label("Outlook Availability…", systemImage: "calendar.badge.clock") }
+                        if model.busyError != nil { Text("Needs attention").font(.callout) }
+                        else if model.busySelection.mode != .off { Text(model.busySelection.mode.label).foregroundStyle(.secondary).font(.callout) }
+                    }
+                }
                 HStack {
                     Button { showPhone = true } label: { Label("iPhone Calendar…", systemImage: "iphone") }
                     if model.phoneError != nil {
@@ -781,8 +866,67 @@ private struct SetupView: View {
         .fixedSize(horizontal: true, vertical: true)
         .sheet(isPresented: $showMeetings) { MeetingView(model: model) }
         .sheet(isPresented: $showPhone) { PhoneSettingsView(model: model) }
+        .sheet(isPresented: $showAvailability) { BusySettingsView(model: model) }
         .onAppear {
             if model.takeLaunchTestWindow() { openWindow(id: "connection-test") }
+        }
+    }
+}
+
+private struct BusySettingsView: View {
+    @ObservedObject var model: BridgeModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var mode: BusyMode
+    @State private var ids: Set<String>
+    @State private var choices = [BusyCalendarChoice]()
+    @State private var selectionError: String?
+
+    init(model: BridgeModel) {
+        self.model = model
+        _mode = State(initialValue: model.busySelection.mode)
+        _ids = State(initialValue: Set(model.busySelection.calendars))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Block time in Outlook", systemImage: "calendar.badge.clock").font(.title2.bold())
+            Text("Apple events reserve time in your work calendar as private **Busy** appointments. Outlook receives the times. Titles, notes, guests and locations stay out of the copy.")
+            Picker("Apple calendars", selection: $mode) {
+                ForEach(BusyMode.allCases, id: \.self) { Text($0.label).tag($0) }
+            }.pickerStyle(.segmented)
+            if mode == .selected {
+                List(choices) { calendar in
+                    Toggle(isOn: Binding(get: { ids.contains(calendar.id) }, set: { enabled in
+                        if enabled { ids.insert(calendar.id) } else { ids.remove(calendar.id) }
+                    })) { Text(calendar.title + " · " + calendar.source) }
+                }.frame(height: 170)
+            }
+            if mode != .off {
+                Text("Includes all-day events and events marked Free for the year ahead. Existing Outlook meetings and time already marked Busy are skipped.").font(.callout)
+            } else if model.busySelection.mode != .off {
+                Text("Saving Off removes the bridge’s upcoming Busy blocks from Outlook.").font(.callout)
+            }
+            if let message = selectionError ?? model.busyError ?? model.busyStatus?.message {
+                Text(message).font(.callout)
+            }
+            if model.requiredApproval == .availability {
+                ApprovalHelp(approval: .availability, required: true, retryButton: "Save")
+            }
+            if let notice = model.notice { HStack { ProgressView().controlSize(.small); Text(notice).font(.callout) } }
+            HStack {
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Save") {
+                    let selection = BusySelection(mode: mode, calendars: mode == .selected ? Array(ids).sorted() : [])
+                    Task { await model.setBusy(selection) }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(model.notice != nil || !model.connected || (mode == .selected && ids.isEmpty))
+            }
+        }
+        .padding(22).frame(width: 470).fixedSize(horizontal: false, vertical: true)
+        .onAppear {
+            do { choices = try model.busyChoices() } catch { selectionError = error.localizedDescription }
         }
     }
 }
@@ -990,7 +1134,7 @@ private struct ApprovalHelp: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 4)
         } label: {
-            Text(required ? (approval == .edit ? "Administrator approval required for calendar edits" : "Administrator approval required to view your calendar") : "Microsoft asking for admin approval?")
+            Text(required ? (approval == .view ? "Administrator approval required to view your calendar" : "Administrator approval required to write calendar events") : "Microsoft asking for admin approval?")
                 .fontWeight(required ? .semibold : .regular)
         }
         .onAppear { if required { expanded = true } }
