@@ -1,0 +1,45 @@
+name: Build the 0.6.1 preview
+on:
+  push:
+    branches: [build/refresh-0.6.1]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: f1487ee9c1ab6a99ad65f5347675fa4157ba08a2
+          persist-credentials: false
+      - name: Install the universal Python build runtime
+        run: |
+          curl --fail --silent --show-error --location --retry 2 https://www.python.org/ftp/python/3.13.9/python-3.13.9-macos11.pkg -o "$RUNNER_TEMP/python.pkg"
+          pkgutil --check-signature "$RUNNER_TEMP/python.pkg" > "$RUNNER_TEMP/python-signature"
+          grep -F 'Developer ID Installer: Python Software Foundation (BMM5U3QVKW)' "$RUNNER_TEMP/python-signature"
+          sudo installer -pkg "$RUNNER_TEMP/python.pkg" -target /
+          /Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13 -m venv "$RUNNER_TEMP/bridge-venv"
+          "$RUNNER_TEMP/bridge-venv/bin/python" -m pip install 'PyInstaller==6.22.3'
+      - name: Test and build
+        run: |
+          export BUILD_PYTHON="$RUNNER_TEMP/bridge-venv/bin/python" BRIDGE_ARCH=universal2
+          "$BUILD_PYTHON" -m unittest discover -q
+          bash macos/build.sh
+          codesign --verify --deep --strict 'dist/Outlook Calendar Bridge.app'
+          lipo 'dist/Outlook Calendar Bridge.app/Contents/MacOS/OutlookCalendarBridge' -verify_arch arm64 x86_64
+          lipo 'dist/Outlook Calendar Bridge.app/Contents/Helpers/bridge-helper' -verify_arch arm64 x86_64
+          'dist/Outlook Calendar Bridge.app/Contents/Helpers/bridge-helper' status
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' 'dist/Outlook Calendar Bridge.app/Contents/Info.plist')" = 17
+          mv dist/Outlook-Calendar-Bridge-universal2.dmg dist/Outlook-Calendar-Bridge.dmg
+          hdiutil verify -quiet dist/Outlook-Calendar-Bridge.dmg
+          cd dist
+          shasum -a 256 Outlook-Calendar-Bridge.dmg > SHA256.txt
+          cat SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Outlook-Calendar-Bridge-0.6.1
+          path: |
+            dist/Outlook-Calendar-Bridge.dmg
+            dist/SHA256.txt
+          retention-days: 7
