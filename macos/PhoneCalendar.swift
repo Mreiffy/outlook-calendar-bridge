@@ -268,7 +268,7 @@ extension CalendarMirror {
     private func phoneItems(in calendar: EKCalendar, state: PhoneCalendarState,
                             windows: Set<DateInterval>) throws -> [String: [EKEvent]] {
         var found = [String: EKEvent]()
-        for window in windows {
+        for window in calendarQueryWindows(Array(windows)) {
             let query = store.predicateForEvents(withStart: window.start.addingTimeInterval(-172800),
                                                  end: window.end.addingTimeInterval(172800), calendars: [calendar])
             for event in store.events(matching: query) { found[event.calendarItemIdentifier] = event }

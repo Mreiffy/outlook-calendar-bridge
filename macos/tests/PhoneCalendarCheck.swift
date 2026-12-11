@@ -4,6 +4,18 @@ import Foundation
 @main
 struct PhoneCalendarCheck {
     static func main() throws {
+        let day = Date(timeIntervalSince1970: 2_000_000_000)
+        let interval = DateInterval(start: day, duration: 395 * 86_400)
+        let shifted = DateInterval(start: day.addingTimeInterval(60), duration: interval.duration)
+        let prior = DateInterval(start: day.addingTimeInterval(-800 * 86_400), duration: interval.duration)
+        precondition(calendarQueryWindows([shifted, interval, prior]) ==
+                     [prior, DateInterval(start: day, end: shifted.end)])
+        let pending = try JSONDecoder().decode(BusyStatus.self, from: Data(
+            #"{"blocks":5,"confirmed":2,"pending":0,"protected":0,"refreshed":true}"#.utf8))
+        precondition(pending.refreshed == true && !pending.complete && pending.summary == "2 of 5 verified")
+        let previousStatus = try JSONDecoder().decode(BusyStatus.self, from: Data(
+            #"{"blocks":5,"confirmed":5,"pending":0,"protected":0}"#.utf8))
+        precondition(previousStatus.refreshed == nil && previousStatus.complete)
         let key = String(repeating: "a", count: 64)
         let free = String(repeating: "b", count: 64)
         let snapshot = try JSONDecoder().decode(OutlookSnapshot.self, from: Data("""

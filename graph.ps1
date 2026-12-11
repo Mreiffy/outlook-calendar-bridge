@@ -7,6 +7,7 @@ param(
     [string] $ModulePath = (Join-Path $PSScriptRoot 'tools/graph/Microsoft.Graph.Authentication.psd1'),
     [switch] $WriteAccess,
     [switch] $Availability,
+    [switch] $IncludeMirror,
     [switch] $IncludeTransactions,
     [string] $ChangesFile
 )
@@ -167,13 +168,16 @@ try {
         }
     } else {
         $fields = 'id,subject,start,end,isAllDay,isCancelled,location,sensitivity,showAs,originalStartTimeZone,originalEndTimeZone,webLink,onlineMeeting,isReminderOn,reminderMinutesBeforeStart'
-        if ($Availability) {
+        if ($Availability -and $IncludeMirror) {
+            $fields += ',iCalUId,type,isOrganizer,transactionId'
+        } elseif ($Availability) {
             $fields = 'id,iCalUId,subject,start,end,isAllDay,originalStartTimeZone,originalEndTimeZone,isCancelled,showAs,sensitivity,type,isOrganizer,isReminderOn,transactionId'
         } elseif ($WriteAccess) { $fields += ',changeKey,type,isOrganizer,attendees,responseStatus,transactionId' }
         elseif ($IncludeTransactions) { $fields += ',transactionId' }
         $startQuery = [Uri]::EscapeDataString($Start)
         $endQuery = [Uri]::EscapeDataString($End)
-        $uri = "$graph/me/calendarView?startDateTime=$startQuery&endDateTime=$endQuery&`$top=250&`$select=$fields"
+        $headers['Accept-Encoding'] = 'gzip'
+        $uri = "$graph/me/calendarView?startDateTime=$startQuery&endDateTime=$endQuery&`$top=1000&`$select=$fields"
         $visited = [System.Collections.Generic.HashSet[string]]::new()
         while ($uri) {
             $parsed = [Uri] $uri

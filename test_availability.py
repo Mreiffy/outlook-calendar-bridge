@@ -26,6 +26,115 @@ def capture(*events):
 
 
 class AvailabilityTests(unittest.TestCase):
+    def test_calendar_temporarily_missing_defers_removal_and_off_is_immediate(self):
+        create = {"op": "create"}
+        changes = [create, {"op": "delete"}]
+        data = {"selection": {"mode": "all"}, "calendars": ["one"], "events": [local(10, 20)]}
+        ledger = {"calendars": ["one", "two"]}
+        self.assertEqual(a.check_sources(data, ledger, changes), [create])
+        self.assertEqual(a.check_sources(dict(data, calendars=["one", "two"]), ledger, []), [])
+        self.assertNotIn("recheck", ledger)
+        self.assertEqual(a.check_sources(data, ledger, changes), [create])
+        self.assertEqual(a.check_sources(data, ledger, changes), changes)
+        self.assertEqual(a.check_sources(dict(data, events=[]), ledger, changes), [create])
+        off = dict(data, events=[], calendars=[], selection=a.OFF)
+        self.assertEqual(a.check_sources(off, ledger, changes), changes)
+
+    def test_combined_read_keeps_mirror_fields_and_never_echoes_a_hold(self):
+        from test_bridge import event
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            settings = {"account": "work@example.com", "busySelection": {"mode": "all", "calendars": []}}
+            owner = bridge.account_key(settings)
+            ticket, token = str(uuid4()), str(uuid4())
+            now = int(datetime(2026, 12, 1, tzinfo=timezone.utc).timestamp())
+            meeting = event("meeting", webLink="https://outlook.office.com/calendar/item",
+                            isReminderOn=True, reminderMinutesBeforeStart=15)
+            hold = event("hold", transactionId=token, subject="Busy", sensitivity="private",
+                         type="singleInstance", isOrganizer=True, isReminderOn=False, showAs="busy")
+            row = bridge.busy_row(hold, owner, "UTC")
+            slot = local(row["start"], row["end"])
+            data = {"selection": settings["busySelection"], "accountKey": owner, "zone": "UTC",
+                    "start": now, "end": now + 365 * a.DAY, "capturedAt": now, "events": [slot]}
+            bridge.write_json(root / "config.json", settings)
+            bridge.write_json(root / f"busy-capture-{ticket}.json", data)
+            receipt = {"id": "hold", "start": row["start"], "end": row["end"]}
+            bridge.write_json(root / "busy-blocks.json", {"accountKey": owner, "holds": {token: receipt}})
+            with patch.multiple(bridge, STATE=root, CONFIG=root / "config.json", STATUS=root / "status.json",
+                                SNAPSHOT=root / "events.json"), patch.object(bridge.time, "time", return_value=now), \
+                    patch.object(bridge, "graph_events", return_value=[hold, meeting]) as graph:
+                status = bridge.sync_busy(ticket, refresh=True)
+                self.assertEqual((status["confirmed"], status["pending"], status["refreshed"]), (1, 0, True))
+                graph.assert_called_once()
+                self.assertEqual(graph.call_args.kwargs, {"availability_only": True, "include_mirror": True})
+                recorded = bridge.read_json(bridge.SNAPSHOT)
+                self.assertEqual(recorded["events"], bridge.normalize_events([meeting]))
+                self.assertEqual(recorded["windowStart"], "2026-11-01T00:00:00+00:00")
+                graph.side_effect = bridge.BridgeError("Unavailable")
+                with self.assertRaises(bridge.BridgeError):
+                    bridge.sync_busy(ticket, refresh=True)
+                self.assertEqual(bridge.read_json(bridge.SNAPSHOT), recorded)
+
+    def test_two_way_keeps_its_own_snapshot_and_skips_unchanged_receipts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            settings = {"account": "work@example.com", "two_way": True, "busySelection": {"mode": "all", "calendars": []}}
+            owner, ticket = bridge.account_key(settings), str(uuid4())
+            data = dict(capture(), accountKey=owner, selection=settings["busySelection"], zone="UTC", capturedAt=100)
+            bridge.write_json(root / "config.json", settings)
+            bridge.write_json(root / f"busy-capture-{ticket}.json", data)
+            with patch.multiple(bridge, STATE=root, CONFIG=root / "config.json", SNAPSHOT=root / "events.json"), \
+                    patch.object(bridge.time, "time", return_value=100), \
+                    patch.object(bridge, "graph_events", return_value=[]) as graph:
+                status = bridge.sync_busy(ticket, refresh=True)
+                self.assertNotIn("refreshed", status)
+                self.assertFalse(graph.call_args.kwargs["include_mirror"])
+                self.assertFalse(bridge.SNAPSHOT.exists())
+                with patch.object(bridge, "write_json") as write:
+                    bridge.sync_busy(ticket, refresh=True)
+                    write.assert_called_once()
+                    self.assertEqual(write.call_args.args[0], root / "busy-status.json")
+
+    def test_sleep_during_download_cannot_publish_stale_appointments(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            settings = {"account": "work@example.com", "busySelection": {"mode": "all", "calendars": []}}
+            owner, ticket = bridge.account_key(settings), str(uuid4())
+            data = dict(capture(local(600, 700)), accountKey=owner, selection=settings["busySelection"],
+                        zone="UTC", capturedAt=100)
+            bridge.write_json(root / "config.json", settings)
+            bridge.write_json(root / f"busy-capture-{ticket}.json", data)
+            with patch.multiple(bridge, STATE=root, CONFIG=root / "config.json", SNAPSHOT=root / "events.json"), \
+                    patch.object(bridge.time, "time", side_effect=[100, 450]), \
+                    patch.object(bridge, "graph_events", return_value=[]) as graph:
+                with self.assertRaisesRegex(bridge.BridgeError, "fresh read"):
+                    bridge.sync_busy(ticket, refresh=True)
+                graph.assert_called_once()
+                self.assertFalse(bridge.SNAPSHOT.exists())
+                self.assertFalse((root / "busy-blocks.json").exists())
+
+    def test_multiple_batches_checkpoint_before_retry_and_stop_after_error(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            ledger = {"holds": {}}
+            data = capture(*(local(10 * i, 10 * i + 5) for i in range(1, 46)))
+            changes, status = a.plan(data, [], ledger["holds"], 1)
+            def save(settings, interactive, start, end, changes, **kwargs):
+                saved = bridge.read_json(root / "busy-blocks.json")["holds"]
+                self.assertTrue(all(saved[c["key"]].get("submitted") for c in changes))
+                if changes[0]["key"] == second:
+                    self.assertEqual(saved[first]["id"], first)
+                    return [{"key": second, "ok": False, "status": 429}]
+                return [{"key": c["key"], "ok": True, "id": c["key"]} for c in changes]
+            first, second = changes[0]["key"], changes[a.BATCH]["key"]
+            with patch.object(bridge, "STATE", root), patch.object(bridge, "graph_events", side_effect=save) as graph:
+                bridge.publish_busy_changes({}, "", "", ledger, changes, status)
+                self.assertEqual(graph.call_count, 2)
+                self.assertEqual(status["pending"], 45 - a.BATCH)
+                self.assertTrue(status["failed"])
+                self.assertNotIn("submitted", ledger["holds"][changes[-1]["key"]])
+                self.assertEqual(bridge.read_json(root / "busy-blocks.json"), ledger)
+
     def test_work_free_stays_free_but_independent_apple_time_is_busy(self):
         base = outlook(15, 30, showAs="free")
         same = local(15, 30, uid="work-uid")
@@ -103,6 +212,10 @@ class AvailabilityTests(unittest.TestCase):
                    "originalStartTimeZone": "Eastern Standard Time", "originalEndTimeZone": "Eastern Standard Time"}
             row = bridge.busy_row(raw, "owner", "America/Los_Angeles")
             self.assertEqual(row["end"] - row["start"], hours * 3600)
+            raw["end"] = raw["start"]
+            row = bridge.busy_row(raw, "owner", "America/Los_Angeles")
+            self.assertEqual(row["end"] - row["start"], hours * 3600)
+            self.assertEqual(bridge.normalize_events([raw])[0]["end"], end.replace("-", ""))
 
     def test_consent_is_separate_and_stale_captures_cannot_publish(self):
         with tempfile.TemporaryDirectory() as folder:

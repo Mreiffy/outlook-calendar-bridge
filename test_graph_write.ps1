@@ -17,6 +17,15 @@ function Invoke-MgGraphRequest {
     }
     if ($Method -eq 'GET') {
         if ($Uri -like '*calendarView?*') {
+            if ($fixture.Availability) {
+                if ($Uri -notmatch 'iCalUId' -or $Uri -notmatch 'transactionId' -or $Uri -match 'attendees|bodyPreview') {
+                    throw 'Unexpected availability fields.'
+                }
+                if (($Uri -match 'webLink,onlineMeeting,isReminderOn,reminderMinutesBeforeStart') -ne $fixture.Mirror) {
+                    throw 'Mirror metadata should be included only on a shared read.'
+                }
+                return @{ value = @([pscustomobject]@{ id = 'id' }) }
+            }
             if ($Uri -notmatch 'changeKey' -or $Uri -notmatch 'transactionId') { throw 'Missing sync metadata.' }
             return @{ value = @([pscustomobject]@{ id = 'id'; attendees = @(@{ emailAddress = @{ name = 'Sample Guest' } }) }) }
         }
@@ -104,6 +113,12 @@ try {
     $run.Remove('WriteAccess')
     $run.Availability = $true
     $fixture.Availability = $true
+    $reader = $run.Clone()
+    $reader.Remove('ChangesFile')
+    foreach ($mirror in @($false, $true)) {
+        $fixture.Mirror = $mirror
+        & (Join-Path $PSScriptRoot 'graph.ps1') @reader -IncludeMirror:$mirror
+    }
     $slot = @{ key=$fixture.Token; start='2026-12-20T12:00:00'; end='2026-12-20T13:00:00' }
     Test-Operation ($slot + @{op='create'}) $true
     Test-Operation ($slot + @{op='ensure';id='id'}) $true

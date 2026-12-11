@@ -119,6 +119,21 @@ def iso_time(seconds):
     return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
 
 
+def check_sources(capture, ledger, changes):
+    """Wait for a second Apple read before retiring blocks after a calendar disappears."""
+    mode = capture["selection"]["mode"]
+    calendars = capture.get("calendars", [])
+    missing = mode == "all" and not set(ledger.get("calendars", [])).issubset(calendars)
+    if mode != "off" and (missing or not capture["events"]) and any(c["op"] == "delete" for c in changes):
+        suspect = {"calendars": calendars, "empty": not capture["events"]}
+        if ledger.get("recheck") != suspect:
+            ledger["recheck"] = suspect
+            return [change for change in changes if change["op"] != "delete"]
+    ledger.pop("recheck", None)
+    ledger["calendars"] = calendars
+    return changes
+
+
 def plan(capture, rows, holds, now, known_uids=(), apple_neutral=None):
     originals, observed = observed_holds(rows, holds)
     wanted = set(desired_spans(capture, originals, holds, now, known_uids, apple_neutral))

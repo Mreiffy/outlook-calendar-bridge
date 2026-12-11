@@ -30,12 +30,25 @@ struct BusyStatus: Decodable {
     let pending: Int
     let protected: Int
     let failed: Bool?
+    let refreshed: Bool?
+
+    var needsAttention: Bool { protected > 0 || failed == true }
+    var complete: Bool { !needsAttention && pending == 0 && confirmed == blocks }
+
+    var summary: String {
+        if needsAttention { return "Needs attention" }
+        if confirmed < blocks { return "\(confirmed) of \(blocks) verified" }
+        if pending > 0 { return "\(pending) pending" }
+        return "\(confirmed) verified"
+    }
+
     var message: String {
-        if protected > 0 { return "Review \(protected) changed Busy appointment(s) in Outlook. The bridge has left them in place." }
+        if protected > 0 { return "Review \(protected) changed Busy \(protected == 1 ? "appointment" : "appointments") in Outlook. The bridge left your edits in place." }
         if failed == true { return "Outlook could not save every Busy block. Sync Now will retry." }
-        if pending > 0 { return "\(pending) availability change(s) are waiting to sync." }
-        if confirmed != blocks { return "Changes sent. The next refresh will verify your Outlook availability." }
-        return "\(confirmed) private Busy block(s) verified in Outlook."
+        if confirmed < blocks { return "Outlook confirmed \(confirmed) of \(blocks) private Busy blocks. Sync continues automatically." }
+        if pending > 0 { return "The bridge is syncing \(pending) remaining \(pending == 1 ? "change" : "changes") to Outlook." }
+        if blocks == 0 { return "Your Outlook availability is up to date." }
+        return "Outlook confirmed \(confirmed) private Busy \(confirmed == 1 ? "block" : "blocks")."
     }
 }
 
@@ -57,6 +70,7 @@ private struct AvailabilityCapture: Encodable {
     let start: Int
     let end: Int
     let zone: String
+    let calendars: [String]
     let events: [AvailabilityEvent]
 }
 
@@ -88,13 +102,15 @@ extension CalendarMirror {
             return SHA256.hash(data: Data((account + "\n" + text).utf8)).map { String(format: "%02x", $0) }.joined()
         }
         var events: [AvailabilityEvent] = []
+        var calendars: [String] = []
         if selection.mode != .off {
             store.reset()
             let available = try availabilityCalendars()
             let chosen = selection.mode == .all ? available : available.filter { selection.calendars.contains($0.calendarIdentifier) }
             guard !chosen.isEmpty, selection.mode == .all || Set(chosen.map(\.calendarIdentifier)) == Set(selection.calendars) else {
-                throw ConnectionCheckError("An Apple calendar is unavailable. Check the selection before updating Outlook.")
+                throw ConnectionCheckError("An Apple calendar is unavailable. Reconnect it or choose your calendars again in Outlook Availability.")
             }
+            calendars = chosen.compactMap { fingerprint($0.calendarIdentifier) }.sorted()
             let predicate = store.predicateForEvents(withStart: today, end: until, calendars: chosen)
             for event in store.events(matching: predicate) {
                 guard event.status != .canceled, event.url?.scheme != "x-outlook-calendar-bridge",
@@ -111,7 +127,7 @@ extension CalendarMirror {
         }
         let capture = AvailabilityCapture(accountKey: account, selection: selection, capturedAt: Int(now.timeIntervalSince1970),
             start: Int(today.timeIntervalSince1970), end: Int(until.timeIntervalSince1970),
-            zone: TimeZone.current.identifier, events: events)
+            zone: TimeZone.current.identifier, calendars: calendars, events: events)
         let path = try dataURL("busy-capture-" + ticket.uuidString.lowercased() + ".json")
         try JSONEncoder().encode(capture).write(to: path, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)

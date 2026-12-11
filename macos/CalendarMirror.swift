@@ -6,6 +6,21 @@ struct CalendarMirrorSummary {
     let count: Int
 }
 
+// A rolling window moves on each refresh. Query overlapping ranges only once.
+func calendarQueryWindows(_ ranges: [DateInterval]) -> [DateInterval] {
+    var windows = [DateInterval]()
+    for next in ranges.sorted(by: { $0.start < $1.start }) {
+        // EventKit truncates queries beyond four years, including our padding.
+        if let prior = windows.last, prior.intersects(next),
+           max(prior.end, next.end).timeIntervalSince(prior.start) <= (4 * 365 - 4) * 86_400 {
+            windows[windows.count - 1] = DateInterval(start: prior.start, end: max(prior.end, next.end))
+        } else {
+            windows.append(next)
+        }
+    }
+    return windows
+}
+
 struct OutlookReminder: Codable, Equatable {
     // An absent reminder object means Outlook supplied no setting. An object with no lead time means Off.
     let minutesBeforeStart: UInt32?
@@ -172,10 +187,10 @@ final class CalendarMirror {
         store.reset()
         let calendar = try linkedCalendar()
         var links = try eventLinks(in: calendar, account: snapshot.accountKey)
-        var windows = [(start, end)]
-        if let previous = binding, let oldStart = previous.start, let oldEnd = previous.end,
+        var windows = [DateInterval(start: start, end: end)]
+        if let previous = binding, let oldStart = previous.start, let oldEnd = previous.end, oldStart < oldEnd,
            oldStart != start || oldEnd != end {
-            windows.append((oldStart, oldEnd))
+            windows.append(DateInterval(start: oldStart, end: oldEnd))
         }
 
         var seenIDs = Set<String>()
@@ -187,10 +202,10 @@ final class CalendarMirror {
             if copies[uid] == nil { copies[uid] = event }
             else { duplicates.append(event) }
         }
-        for (from, to) in windows {
+        for window in calendarQueryWindows(windows) {
             let predicate = store.predicateForEvents(
-                withStart: from.addingTimeInterval(-172_800),
-                end: to.addingTimeInterval(172_800),
+                withStart: window.start.addingTimeInterval(-172_800),
+                end: window.end.addingTimeInterval(172_800),
                 calendars: [calendar]
             )
             for event in store.events(matching: predicate) { collect(event) }
