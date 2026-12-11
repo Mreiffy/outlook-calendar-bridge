@@ -2,7 +2,7 @@
 
 See your Microsoft 365 work or school calendar in Apple Calendar on your Mac. The bridge adds a calendar called **Outlook (On My Mac)** and keeps it up to date while the app is running. You can also use your Apple calendars to reserve private Busy time in Outlook.
 
-**[Download v0.6.0 for Mac (.dmg)](https://github.com/Mreiffy/outlook-calendar-bridge/releases/download/v0.6.0/Outlook-Calendar-Bridge.dmg)** · macOS 14 or later · Apple silicon and Intel
+**[Download v0.6.1 for Mac (.dmg)](https://github.com/Mreiffy/outlook-calendar-bridge/releases/download/v0.6.1/Outlook-Calendar-Bridge.dmg)** · macOS 14 or later · Apple silicon and Intel
 
 To see the same Outlook events on your phone, [connect Apple Calendar on iPhone](#connect-apple-calendar-on-iphone).
 
@@ -29,6 +29,8 @@ In the Mac app, open **Outlook Availability…**, choose **All calendars** or **
 For the year ahead, the bridge reserves each occupied stretch as a private appointment called **Busy** on your primary Outlook calendar. Coworkers checking Scheduling Assistant see the reserved time. Each appointment contains the start and end times, with reminders off. Personal titles, invitees, notes, links, locations and calendar names stay out of Outlook.
 
 **All calendars** includes new calendars, subscriptions, all-day events and events marked Free in Apple Calendar. Overlapping Apple events share one block. The bridge skips its own calendar copies, recognizes existing Outlook meetings, and fills only time that Outlook does not already show as Busy or Out of Office. Moves and cancellations update availability on the next sync while the Mac is awake and the bridge is running. Choose **Off → Save** to remove its upcoming blocks. Outlook appointments you repurpose or invite people to are left for you to review.
+
+The app and menu bar show how many Busy blocks Outlook has verified. The first sync can take several minutes for a large calendar. Leave the app running while it works. If an Apple calendar disappears during a refresh, the bridge checks again before removing its blocks. If a calendar you chose is unavailable, reconnect it or save a new selection in **Outlook Availability…**.
 
 The bridge hides these Outlook blocks from its own Mac and iCloud copies. If a device displays both your personal calendar and the Outlook account directly, that device can show the original event and Outlook’s private Busy block side by side.
 
@@ -77,7 +79,7 @@ If Microsoft blocks sign-in or asks for admin approval, ask your IT team whether
 
 ## If your calendar is empty
 
-Choose **Test My Connection** in the app or its menu-bar icon. It checks Microsoft sign-in, Apple Calendar permission and the events that reached your Mac. In view-only mode it compares the current Outlook download with the local calendar and tells you when Outlook returned zero events.
+After connecting Outlook, choose **Test My Connection** in the app or its menu-bar icon. It checks Microsoft sign-in, Apple Calendar permission and the events that reached your Mac. In view-only mode it compares the current Outlook download with the local calendar and tells you when Outlook returned zero events. If Outlook availability is on, it also syncs and checks your private Busy blocks.
 
 With two-way sync enabled, the test briefly creates one five-minute appointment two days in the past. It marks it free, turns off the Outlook reminder and adds no guests. It edits the appointment in each calendar, reads the changes back from the other calendar and checks that both copies are gone. If a connection drops, the bridge remembers the appointment and retries cleanup on the next sync. If someone adds a guest, the bridge asks you to review the appointment.
 

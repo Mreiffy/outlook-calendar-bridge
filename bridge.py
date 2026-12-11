@@ -87,6 +87,16 @@ def event_date(value, original_zone, all_day):
     return date.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
+def event_dates(event, fallback_zone=None):
+    all_day = event.get("isAllDay", False)
+    start = event_date(event["start"], event.get("originalStartTimeZone") or fallback_zone, all_day)
+    end = event_date(event["end"], event.get("originalEndTimeZone") or fallback_zone, all_day)
+    if all_day and start == end:
+        # Some single-day events have the same nominal date at both ends.
+        end = (datetime.strptime(start, "%Y%m%d") + timedelta(days=1)).strftime("%Y%m%d")
+    return start, end
+
+
 def outlook_reminder(event):
     enabled = event.get("isReminderOn")
     if enabled is False:
@@ -105,13 +115,14 @@ def normalize_events(events, writable=False):
             continue
         uid = hashlib.sha256(event["id"].encode()).hexdigest()
         all_day = event.get("isAllDay", False)
+        start, end = event_dates(event)
         private = event.get("sensitivity") in {"private", "confidential", "personal"}
         normalized[uid] = {
             "uid": uid,
             "title": "Private event" if private else (event.get("subject") or "Untitled event"),
             "location": None if private else ((event.get("location") or {}).get("displayName") or None),
-            "start": event_date(event["start"], event.get("originalStartTimeZone"), all_day),
-            "end": event_date(event["end"], event.get("originalEndTimeZone"), all_day),
+            "start": start,
+            "end": end,
             "allDay": all_day,
             "free": event.get("showAs") == "free",
             "reminder": outlook_reminder(event),
@@ -141,7 +152,7 @@ def normalize_events(events, writable=False):
     return [normalized[uid] for uid in sorted(normalized)]
 
 
-def graph_events(settings, interactive, start, end, changes=None, *, availability_only=False):
+def graph_events(settings, interactive, start, end, changes=None, *, availability_only=False, include_mirror=False):
     with tempfile.TemporaryDirectory(dir=STATE) as tmp:
         output = Path(tmp) / "events.json"
         command = [str(TOOLS / "powershell/pwsh"), "-NoProfile"]
@@ -155,6 +166,8 @@ def graph_events(settings, interactive, start, end, changes=None, *, availabilit
                    NO_COLOR="1", TERM="dumb")
         if availability_only:
             command.append("-Availability")
+            if include_mirror:
+                command.append("-IncludeMirror")
         elif settings.get("two_way"):
             command.append("-WriteAccess")
         elif (STATE / "busy-blocks.json").exists():
@@ -194,6 +207,13 @@ def graph_events(settings, interactive, start, end, changes=None, *, availabilit
         return events
 
 
+def save_snapshot(settings, start, end, attempt, events):
+    fetched_at = timestamp()
+    write_json(SNAPSHOT, {"accountKey": account_key(settings), "windowStart": start, "windowEnd": end,
+                          "fetchedAt": fetched_at, "events": events})
+    write_json(STATUS, {"attempt": attempt, "last_success": fetched_at, "events": len(events)})
+
+
 def update_snapshot(settings, interactive=False):
     with (STATE / "sync.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -210,11 +230,8 @@ def update_snapshot(settings, interactive=False):
         end = (now + timedelta(days=365)).isoformat(timespec="seconds")
         try:
             events = visible_events(settings, interactive, start, end)
-            fetched_at = timestamp()
-            write_json(SNAPSHOT, {"accountKey": account_key(settings), "windowStart": start, "windowEnd": end,
-                                  "fetchedAt": fetched_at, "events": events})
+            save_snapshot(settings, start, end, attempt, events)
             write_json(CONFIG, settings)
-            write_json(STATUS, {"attempt": attempt, "last_success": fetched_at, "events": len(events)})
         except (BridgeError, OSError, ValueError, TypeError, KeyError) as exc:
             message = str(exc) if isinstance(exc, BridgeError) else "The calendar response could not be processed."
             write_json(STATUS, {**previous, "attempt": attempt, "error": message})
@@ -241,11 +258,14 @@ def test_handle(test):
 
 def visible_events(settings, interactive, start, end):
     raw = graph_events(settings, interactive, start, end)
+    return mirror_events(settings, raw, busy_ledger(settings)["holds"])
+
+
+def mirror_events(settings, raw, holds):
     test = pending_test(settings)
     if test:
         raw = [row for row in raw if row.get("id") != test.get("remoteID")
                and row.get("transactionId") != test["token"]]
-    holds = busy_ledger(settings)["holds"]
     if holds:
         ids = {h["id"] for h in holds.values() if h.get("id")}
         raw = [r for r in raw if not ((r["id"] in ids or r.get("transactionId") in holds)
@@ -282,19 +302,21 @@ def set_busy_sources(args):
 
 
 def busy_row(row, owner, local_zone):
-    def seconds(field):
-        value = row[field]
-        if not row.get("isAllDay"):
-            return int(parse_date(value).timestamp())
+    def midnight(field, compact):
         zone = row.get("original" + field.capitalize() + "TimeZone") or local_zone
         try:
             timezone_for_day = ZoneInfo(ZONES.get(zone, zone))
         except (ZoneInfoNotFoundError, ValueError):
             timezone_for_day = ZoneInfo(local_zone)
-        day = datetime.strptime(event_date(value, zone, True), "%Y%m%d")
+        day = datetime.strptime(compact, "%Y%m%d")
         return int(day.replace(tzinfo=timezone_for_day).timestamp())
+    if row.get("isAllDay"):
+        start_day, end_day = event_dates(row, local_zone)
+        start, end = midnight("start", start_day), midnight("end", end_day)
+    else:
+        start, end = (int(parse_date(row[field]).timestamp()) for field in ("start", "end"))
     return {"id": row["id"], "token": row.get("transactionId"),
-            "start": seconds("start"), "end": seconds("end"), "showAs": row.get("showAs"),
+            "start": start, "end": end, "showAs": row.get("showAs"),
             "name": availability.fingerprint(owner, row.get("subject") or ""),
             "uid": availability.fingerprint(owner, row.get("iCalUId")),
             "private": row.get("sensitivity") in ("private", "confidential", "personal"),
@@ -303,7 +325,38 @@ def busy_row(row, owner, local_zone):
             and row.get("type") == "singleInstance" and row.get("isReminderOn") is False}
 
 
-def sync_busy(ticket):
+def publish_busy_changes(settings, start, end, ledger, changes, status):
+    """Checkpoint each batch. Yield to a fresh calendar read on a slow connection."""
+    path = STATE / "busy-blocks.json"
+    holds = ledger["holds"]
+    if not changes:
+        # A steady-state sync usually leaves the entire receipt history unchanged.
+        if not path.exists() or read_json(path) != ledger:
+            write_json(path, ledger)
+        return
+    deadline = time.monotonic() + 20
+    for offset in range(0, len(changes), availability.BATCH):
+        batch = changes[offset:offset + availability.BATCH]
+        for change in batch:
+            if change["op"] == "create":
+                holds[change["key"]].setdefault("submitted", int(time.time()))
+        # A lost POST response must reuse the original transaction ID.
+        write_json(path, ledger)
+        replies = graph_events(settings, False, start, end, changes=batch, availability_only=True)
+        availability.acknowledge(batch, replies, holds, status, int(time.time()))
+        write_json(path, ledger)
+        if time.monotonic() >= deadline or len(replies) != len(batch) or any(not r.get("ok") for r in replies):
+            break
+
+
+def capture_time(capture):
+    now = int(time.time())
+    if not capture["start"] <= now < capture["end"] or abs(now - capture["capturedAt"]) > 300:
+        raise BridgeError("The Apple Calendar availability needs a fresh read.")
+    return now
+
+
+def sync_busy(ticket, refresh=False):
     ticket = str(UUID(ticket))
     with (STATE / "sync.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -314,33 +367,40 @@ def sync_busy(ticket):
         if (capture["accountKey"] != owner or capture["selection"] != selection
                 or selection["mode"] == "off" and capture["events"]):
             raise BridgeError("The availability selection changed. Refresh it before syncing.")
-        now = int(time.time())
-        if not capture["start"] <= now < capture["end"] or abs(now - capture["capturedAt"]) > 300:
-            raise BridgeError("The Apple Calendar availability needs a fresh read.")
+        now = capture_time(capture)
         ledger = busy_ledger(settings)
         holds = ledger["holds"]
         if selection["mode"] != "off" or any(not h.get("retired") and h["end"] > now for h in holds.values()):
-            start, end = (datetime.fromtimestamp(capture[k], UTC).isoformat() for k in ("start", "end"))
-            raw = graph_events(settings, False, start, end, availability_only=True)
+            # The view-only mirror and availability can use the same paged calendarView.
+            # Two-way reconciliation needs its own versions and a fresh read after edits.
+            combined = refresh and not settings.get("two_way")
+            lower, upper = capture["start"], capture["end"]
+            if combined:
+                lower = now - 30 * availability.DAY
+                upper = max(upper, now + 365 * availability.DAY)
+            start, end = (datetime.fromtimestamp(t, UTC).isoformat() for t in (lower, upper))
+            attempt = timestamp()
+            raw = graph_events(settings, False, start, end, availability_only=True, include_mirror=combined)
+            # The Mac may have slept during the download. Never publish a stale capture.
+            now = capture_time(capture)
+            if combined:
+                save_snapshot(settings, start, end, attempt, mirror_events(settings, raw, holds))
             rows = [busy_row(r, owner, capture["zone"]) for r in raw if not r.get("isCancelled")]
             # Exchange and subscriptions can lag behind cancellations in Outlook.
             # Retain only local digests to recognize those copies on later refreshes.
             known = {uid: expiry for uid, expiry in ledger.get("outlookUIDs", {}).items() if expiry > now}
-            known.update({r["uid"]: max(now, r["end"]) + 30 * availability.DAY for r in rows if r.get("uid")})
+            for row in rows:
+                uid = row.get("uid")
+                if uid and row["end"] > now:
+                    known[uid] = max(known.get(uid, 0), row["end"] + 30 * availability.DAY)
             ledger["outlookUIDs"] = known
             neutral = {key: expiry for key, expiry in ledger.get("appleNeutral", {}).items() if expiry > now}
             ledger["appleNeutral"] = neutral
             changes, status = availability.plan(capture, rows, holds, now, known, neutral)
-            batch = changes[:availability.BATCH]
-            for change in batch:
-                if change["op"] == "create":
-                    holds[change["key"]].setdefault("submitted", now)
-            # Save opaque transaction IDs before the first POST, including across timeouts.
-            write_json(STATE / "busy-blocks.json", ledger)
-            if batch:
-                replies = graph_events(settings, False, start, end, changes=batch, availability_only=True)
-                availability.acknowledge(batch, replies, holds, status, now)
-                write_json(STATE / "busy-blocks.json", ledger)
+            changes = availability.check_sources(capture, ledger, changes)
+            if combined:
+                status["refreshed"] = True
+            publish_busy_changes(settings, start, end, ledger, changes, status)
         else:
             status = {"blocks": 0, "confirmed": 0, "protected": 0, "pending": 0}
         status["checked"] = timestamp()
@@ -609,7 +669,9 @@ def main():
     busy.add_argument("--mode", required=True, choices=("off", "all", "selected"))
     busy.add_argument("--calendar", action="append", default=[])
     busy.add_argument("--cached", action="store_true")
-    commands.add_parser("sync-busy").add_argument("--ticket", required=True)
+    publish = commands.add_parser("sync-busy")
+    publish.add_argument("--ticket", required=True)
+    publish.add_argument("--refresh", action="store_true", help="Refresh the view-only mirror from the same read.")
     probe = commands.add_parser("connection-test")
     probe.add_argument("action", choices=("start", "push", "return", "remove", "finish"))
     probe.add_argument("--calendar", required=True)
@@ -648,7 +710,7 @@ def main():
     elif args.command == "set-busy-sources":
         set_busy_sources(args)
     elif args.command == "sync-busy":
-        print(json.dumps(sync_busy(args.ticket)))
+        print(json.dumps(sync_busy(args.ticket, refresh=args.refresh)))
     elif args.command == "retire-subscription":
         retire_subscription()
     else:

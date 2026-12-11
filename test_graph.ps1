@@ -27,7 +27,7 @@ function Invoke-MgGraphRequest {
     }
     $fixture.PageCount++
     if ($fixture.PageCount -eq 1) {
-        if ($Uri -notlike '*$select=id,subject*' -or $Uri -notlike '*$top=250*' -or
+        if ($Uri -notlike '*$select=id,subject*' -or $Uri -notlike '*$top=1000*' -or
             $Uri -notlike '*,webLink,onlineMeeting*' -or $Uri -notlike '*,isReminderOn*' -or
             $Uri -notlike '*,reminderMinutesBeforeStart*') {
             throw 'Calendar query did not include correct paging and field selection.'
