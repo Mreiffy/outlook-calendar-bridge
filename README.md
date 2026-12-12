@@ -2,9 +2,9 @@
 
 See your Microsoft 365 work or school calendar in Apple Calendar on your Mac. The bridge adds a calendar called **Outlook (On My Mac)** and keeps it up to date while the app is running. You can also use your Apple calendars to reserve private Busy time in Outlook.
 
-**[Download Calendar Bridge 0.7.0 for Mac (.dmg)](https://github.com/Mreiffy/outlook-calendar-bridge/releases/download/v0.7.0/Calendar-Bridge.dmg)** · Free preview · macOS 14 or later · Apple silicon and Intel
+**[Download Calendar Bridge 0.7.1 for Mac (.dmg)](https://github.com/Mreiffy/outlook-calendar-bridge/releases/download/v0.7.1/Calendar-Bridge.dmg)** · Free preview · macOS 14 or later · Apple silicon and Intel
 
-The app is free and open source. You'll need a work or school Microsoft 365 account. Your organization may require approval. Apple has not notarized this preview, so macOS may ask you to confirm before opening it. [Release notes and checksum](https://github.com/Mreiffy/outlook-calendar-bridge/releases/tag/v0.7.0) · [Privacy](PRIVACY.txt) · [Preview terms](TERMS.txt)
+The app is free and open source. You'll need a work or school Microsoft 365 account. Your organization may require approval. Apple has not notarized this preview, so macOS may ask you to confirm before opening it. [Release notes and checksum](https://github.com/Mreiffy/outlook-calendar-bridge/releases/tag/v0.7.1) · [Privacy](PRIVACY.txt) · [Preview terms](TERMS.txt)
 
 To see the same Outlook events on your phone, [connect Apple Calendar on iPhone](#connect-apple-calendar-on-iphone).
 
@@ -13,7 +13,7 @@ To see the same Outlook events on your phone, [connect Apple Calendar on iPhone]
 **Outlook Calendar Bridge is now called Calendar Bridge.** If this is your first install, skip to [Connect your calendar](#connect-your-calendar).
 
 1. Quit the old app from its calendar icon in the Mac menu bar. Leave your account connected so the new version can recognize your existing events and Busy blocks.
-2. Move the old **Outlook Calendar Bridge.app** to the Trash. Keep the calendar in Apple Calendar and leave the app's data folder in place. Copy **Calendar Bridge.app** from the disk image into the same Applications folder. Use only one copy.
+2. Copy **Calendar Bridge.app** from the disk image into the same Applications folder and choose **Replace**. If the previous version is named **Outlook Calendar Bridge.app**, move that old app to the Trash. Keep the calendar in Apple Calendar and leave the app's data folder in place. Use only one copy.
 3. Open **Calendar Bridge**. If prompted, allow full Calendar access. Choose **Test My Connection** to check your calendar. If you previously used **Open at Login**, confirm it's still enabled.
 
 ## Connect your calendar
@@ -30,7 +30,13 @@ Open an event in **Outlook (On My Mac)** and click its URL to join the online me
 
 Apple Calendar copies each event’s Outlook reminder to your Mac and to events mirrored on iPhone. A 15-minute reminder follows the meeting if it moves. Change the reminder or turn it off in Outlook and the next sync updates the existing copies. To receive alerts, allow Calendar notifications on each device.
 
-The calendar icon in the Mac menu bar shows the last successful sync. Use **Sync Now** for an immediate refresh. The bridge checks about once a minute while your Mac is awake and the app is running. It also checks when your Mac wakes or you return to Apple Calendar. A timed-out request retries automatically. If the bridge shows **Open at Login**, click it to enable background sync after restarting your Mac.
+## Start syncing when you sign in
+
+After connecting, turn on **Open at Login** in Calendar Bridge or from its calendar icon in the Mac menu bar. If macOS needs approval, click **Open Login Items…** and allow Calendar Bridge. Turn the same switch off to stop future automatic launches. Reconnecting or changing availability keeps your choice.
+
+Close the window to keep syncing in the menu bar. **Quit Calendar Bridge** stops sync until you reopen the app or sign in again with Open at Login enabled. Outlook and Apple Calendar can stay closed.
+
+The bridge checks about once a minute while your Mac is awake and online. It checks again after wake and when you return to Apple Calendar. The menu bar shows the last successful sync and has a **Sync Now** button. Open at Login cannot update Busy blocks or iCloud copies while the Mac is asleep or powered off. [Direct Exchange sync on iPhone](#edit-events-on-iphone-with-exchange) works independently.
 
 ## Manage your account
 
@@ -142,7 +148,7 @@ The build creates an app and disk image in `dist/` and checks that the bundled r
 
 Developers testing a separate Microsoft Entra registration can use `BRIDGE_EDITION=registered` and set `BRIDGE_CLIENT_ID` to the public application ID. Configure an iOS/macOS public client for work or school accounts with bundle ID `local.outlook-calendar-bridge.app` and redirect URI `msauth.local.outlook-calendar-bridge.app://auth`. It uses delegated calendar permissions and `offline_access` for refresh. Never embed a client secret. This optional sign-in path needs testing with your own registration.
 
-A fresh launch with the `--test-connection` argument opens the same check available in the menu bar. Its local result records the completion time and a status for each step. The result contains no calendar contents.
+A fresh launch with the `--test-connection` argument opens the same check available in the menu bar. Its local result records the completion time, Open at Login status and a status for each step. The result contains no calendar contents.
 
 To distribute an Apple-notarized build, install a **Developer ID Application** certificate and its private key in your signing Mac’s keychain. Apple displays the certificate holder’s name to users. Store your Apple notary credentials in a local `notarytool` keychain profile. Set `DEVELOPER_ID` to the signing identity and `NOTARY_PROFILE` to that profile name when running the build command above. The build submits the app and disk image to Apple, staples the accepted tickets, and checks both with Gatekeeper. [Apple’s Developer ID guide](https://developer.apple.com/support/developer-id/) · [Apple’s notarization guide](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
 
