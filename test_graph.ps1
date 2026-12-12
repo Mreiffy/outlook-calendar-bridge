@@ -26,6 +26,14 @@ function Invoke-MgGraphRequest {
         throw 'Calendar fetch is missing the expected settings.'
     }
     $fixture.PageCount++
+    if ($Uri -like '*/calendarView/delta?*') {
+        if ($fixture.PageCount -eq 1) {
+            $item = [pscustomobject]@{ id = 'changed'; type = 'singleInstance'; subject = 'Moved'; body = 'hidden'; attendees = @('private') }
+            return @{ value = @($item); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/me/calendarView/delta?page' }
+        }
+        $removed = [pscustomobject]@{ id = 'removed'; '@removed' = @{reason = 'deleted'} }
+        return @{ value = @($removed); '@odata.deltaLink' = 'https://graph.microsoft.com/v1.0/me/calendarView/delta?done' }
+    }
     if ($fixture.PageCount -eq 1) {
         if ($Uri -notlike '*$select=id,subject*' -or $Uri -notlike '*$top=1000*' -or
             $Uri -notlike '*,webLink,onlineMeeting*' -or $Uri -notlike '*,isReminderOn*' -or
@@ -53,6 +61,18 @@ try {
         throw 'Setup and refresh must use the same account-hinted browser credential.'
     }
     "Verified account-hinted sign-in, reuse on refresh, and paged reads."
+    $delta = [IO.Path]::GetTempFileName()
+    try {
+        $fixture.PageCount = 0
+        '{"cursor":"https://graph.microsoft.com/v1.0/me/calendarView/delta?start"}' | Set-Content -LiteralPath $delta
+        & (Join-Path $PSScriptRoot 'graph.ps1') @arguments -DeltaFile $delta
+        $reply = Get-Content -Raw $temp | ConvertFrom-Json
+        if ($reply.reset -or $reply.rows.Count -ne 2 -or $reply.rows[0].subject -ne 'Moved' -or
+            $reply.rows[0].body -or $reply.rows[0].attendees -or !$reply.rows[1].'@removed' -or $reply.cursor -notlike '*?done') {
+            throw 'Unexpected incremental calendar response.'
+        }
+        "Verified incremental paging, removal markers and field minimization."
+    } finally { Remove-Item -LiteralPath $delta }
 
 } finally {
     Remove-Item -LiteralPath $temp

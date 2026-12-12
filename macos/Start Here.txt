@@ -1,7 +1,7 @@
-Install Outlook Calendar Bridge
+Install Calendar Bridge
 
-1. Drag Outlook Calendar Bridge onto Applications in this window.
-2. Open Outlook Calendar Bridge from Applications. Enter your primary work
+1. Drag Calendar Bridge onto Applications in this window.
+2. Open Calendar Bridge from Applications. Enter your primary work
    email and choose Connect Outlook.
 3. In your browser, look for Microsoft Graph Command Line Tools, published
    by Microsoft Corporation. Use the same work account. If you see Approval
@@ -37,5 +37,5 @@ If macOS says it cannot verify the developer
 
 After trying to open the app from Applications, go to System Settings >
 Privacy & Security. If you trust this download, select Open Anyway for
-Outlook Calendar Bridge. Your IT team may manage this setting on a work Mac.
+Calendar Bridge. Your IT team may manage this setting on a work Mac.
 Apple explains this setting at https://support.apple.com/en-us/102445

@@ -17,6 +17,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import two_way
 import availability
+import delta_sync
+import direct_graph
 
 RESOURCES = Path(__file__).resolve().parent
 SUPPORT = Path.home() / "Library" / "Application Support" / "Outlook Calendar Bridge"
@@ -28,6 +30,7 @@ STATUS = STATE / "status.json"
 LEGACY_AGENT = "local.outlook-calendar-bridge"
 UTC = timezone.utc
 ZONES = json.loads((RESOURCES / "windows-zones.json").read_text(encoding="utf-8"))
+NATIVE = None
 
 
 class BridgeError(Exception):
@@ -153,6 +156,33 @@ def normalize_events(events, writable=False):
 
 
 def graph_events(settings, interactive, start, end, changes=None, *, availability_only=False, include_mirror=False):
+    kwargs = dict(availability_only=availability_only, include_mirror=include_mirror)
+    if (changes is not None or settings.get("two_way") or interactive
+            or (availability_only and not include_mirror)):
+        return graph_request(settings, interactive, start, end, changes, **kwargs)
+
+    def full(a, b):
+        return graph_request(settings, False, a, b, **kwargs)
+
+    def delta(a, b, cursor):
+        return graph_request(settings, False, a, b, delta={"cursor": cursor}, **kwargs)
+
+    mode = "combined" if include_mirror else "view"
+    return delta_sync.view(STATE / "calendar-delta.json", account_key(settings), mode, start, end,
+                           delta, full, parse_date, write_json, int(time.time()))
+
+
+def graph_request(settings, interactive, start, end, changes=None, *, availability_only=False,
+                  include_mirror=False, delta=None):
+    if NATIVE is not None:
+        try:
+            return NATIVE.run(settings, start, end, changes, availability_only, include_mirror, delta)
+        except direct_graph.GraphError as error:
+            raise BridgeError(str(error)) from None
+        except (ValueError, KeyError, TypeError) as error:
+            if str(error) == "Account mismatch":
+                raise BridgeError("Account mismatch") from None
+            raise BridgeError("The calendar response could not be processed.") from None
     with tempfile.TemporaryDirectory(dir=STATE) as tmp:
         output = Path(tmp) / "events.json"
         command = [str(TOOLS / "powershell/pwsh"), "-NoProfile"]
@@ -172,6 +202,10 @@ def graph_events(settings, interactive, start, end, changes=None, *, availabilit
             command.append("-WriteAccess")
         elif (STATE / "busy-blocks.json").exists():
             command.append("-IncludeTransactions")
+        if delta is not None:
+            request = Path(tmp) / "delta.json"
+            write_json(request, delta)
+            command.extend(["-DeltaFile", str(request)])
         if changes is not None:
             if not (settings.get("two_way") or availability_only):
                 raise BridgeError("Enable two-way sync to update Outlook.")
@@ -191,7 +225,7 @@ def graph_events(settings, interactive, start, end, changes=None, *, availabilit
         else:
             try:
                 result = subprocess.run(command, env=env, stdin=subprocess.DEVNULL,
-                                        capture_output=True, check=False, timeout=90)
+                                        capture_output=True, check=False, timeout=180 if delta and not delta["cursor"] else 90)
                 return_code = result.returncode
                 marker = re.search(rb"(?m)^OUTLOOK_BRIDGE_FAILURE: ([^\r\n]+)", result.stderr)
                 error_marker = marker.group(1).decode() if marker else ""
@@ -202,6 +236,8 @@ def graph_events(settings, interactive, start, end, changes=None, *, availabilit
             detail = f" ({safe_marker.group(0)})" if safe_marker else ""
             raise BridgeError(f"Microsoft Graph could not sync the calendar{detail}.")
         events = read_json(output)
+        if delta is not None:
+            return events
         if not isinstance(events, list):
             raise BridgeError("Microsoft Graph returned an unexpected calendar response.")
         return events
@@ -317,7 +353,7 @@ def busy_row(row, owner, local_zone):
         start, end = (int(parse_date(row[field]).timestamp()) for field in ("start", "end"))
     return {"id": row["id"], "token": row.get("transactionId"),
             "start": start, "end": end, "showAs": row.get("showAs"),
-            "name": availability.fingerprint(owner, row.get("subject") or ""),
+            "name": row.get("nameDigest") or availability.fingerprint(owner, row.get("subject") or ""),
             "uid": availability.fingerprint(owner, row.get("iCalUId")),
             "private": row.get("sensitivity") in ("private", "confidential", "personal"),
             "manageable": row.get("subject") == "Busy" and row.get("sensitivity") == "private"
@@ -649,6 +685,56 @@ def connection_settings(account, tenant):
     return {"account": account, "tenant": tenant or "common"}
 
 
+def account_action(action, owner):
+    """Only erase this installation's own state. Keep write receipts until cleanup is verified."""
+    with (STATE / "sync.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        settings = config()
+        if not owner or account_key(settings) != owner:
+            raise BridgeError("The linked account changed.")
+        if action == "reset-sync":
+            (STATE / "calendar-delta.json").unlink(missing_ok=True)
+            (STATE / "calendar-rows.json").unlink(missing_ok=True)
+            return
+        if action != "forget-local" and pending_test(settings):
+            raise BridgeError("Finish the connection test before disconnecting.")
+        if action == "stop-editing":
+            receipts = STATE / "create-receipts.json"
+            if receipts.exists() and read_json(receipts).get("receipts"):
+                raise BridgeError("Some saved appointments still need confirmation. Sync again first.")
+            settings["two_way"] = False
+            write_json(CONFIG, settings)
+            for name in ("capture.json", "two-way-ledger.json", "two-way-result.json",
+                         "create-receipts.json", "calendar-delta.json", "calendar-rows.json"):
+                (STATE / name).unlink(missing_ok=True)
+            return
+        if action == "prepare-disconnect":
+            settings.update(disconnecting=True, two_way=False, busySelection=availability.OFF)
+            write_json(CONFIG, settings)
+            return
+        local = action == "forget-local"
+        if not local and (action != "disconnect" or not settings.get("disconnecting")):
+            raise BridgeError("Confirm disconnect in Account settings.")
+        if not local and (settings.get("busySelection", {}).get("mode") != "off" or settings.get("two_way")):
+            raise BridgeError("Stop calendar writes first.")
+        if not local and any(not h.get("retired") and h["end"] > time.time() for h in busy_ledger(settings)["holds"].values()):
+            raise BridgeError("Upcoming Busy blocks are still linked.")
+        phone = STATE / "iphone-calendar.json"
+        if not local and phone.exists():
+            saved = read_json(phone)
+            if (saved.get("mode") != "off" or saved.get("items") or saved.get("pairing")
+                    or saved.get("previous") or saved.get("needsUpdate")):
+                raise BridgeError("Finish removing iCloud copies first.")
+        names = {"events.json", "status.json", "calendar-delta.json", "calendar-rows.json", "busy-status.json",
+                 "busy-blocks.json", "iphone-calendar.json", "mac-event-links.json",
+                 "two-way-ledger.json", "two-way-result.json", "create-receipts.json",
+                 "calendar.ics", "capture.json", "connection-test.json"}
+        for path in STATE.iterdir():
+            if path.name in names or re.fullmatch(r"busy-capture-[0-9a-f-]{36}\.json", path.name):
+                path.unlink()
+        CONFIG.unlink()
+
+
 def connect(args):
     credentials = connection_settings(args.account, args.tenant)
     update_snapshot(credentials, interactive=not args.cached)
@@ -656,8 +742,12 @@ def connect(args):
 
 
 def main():
+    global NATIVE
     parser = argparse.ArgumentParser(description="Mirror your Outlook calendar on this Mac.")
     commands = parser.add_subparsers(dest="command", required=True)
+    maintenance = ("reset-sync", "stop-editing", "prepare-disconnect", "disconnect", "forget-local")
+    for action in maintenance:
+        commands.add_parser(action).add_argument("--owner", required=True)
     setup = commands.add_parser("connect")
     setup.add_argument("--tenant", help="Microsoft tenant ID or domain. Defaults to common.")
     setup.add_argument("--account", type=str.strip, help="Primary Outlook email address.")
@@ -682,8 +772,17 @@ def main():
         commands.add_parser(name)
     args = parser.parse_args()
     os.umask(0o077)
+    if os.environ.get("CALENDAR_BRIDGE_AUTH") == "native":
+        # A private pipe from the Mac app. Never put authorization in argv, the
+        # environment, a file, or diagnostics. Refresh credentials stay in Keychain.
+        bearer = sys.stdin.buffer.read(65536)
+        if not bearer or len(bearer) == 65536:
+            raise BridgeError("Microsoft sign-in required (invalid_grant).")
+        NATIVE = direct_graph.Client(bearer.decode("ascii"))
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if args.command == "connect":
+    if args.command in maintenance:
+        account_action(args.command, args.owner)
+    elif args.command == "connect":
         connect(args)
     elif args.command == "install":
         subprocess.run(["/bin/bash", str(RESOURCES / "install-tools.sh"), str(SUPPORT)], check=True)
@@ -692,7 +791,7 @@ def main():
         if CONFIG.exists():
             settings = config()
             status.update(account=settings["account"], accountKey=account_key(settings),
-                          twoWay=bool(settings.get("two_way")))
+                          twoWay=bool(settings.get("two_way")), disconnecting=bool(settings.get("disconnecting")))
             status["busySelection"] = settings.get("busySelection", availability.OFF)
             now = time.time()
             status["busyCleanup"] = any(not h.get("retired") and h["end"] > now

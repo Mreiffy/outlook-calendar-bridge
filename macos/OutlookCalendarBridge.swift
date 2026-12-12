@@ -10,10 +10,11 @@ private struct BridgeSnapshot: Decodable {
     let twoWay: Bool?
     let busySelection: BusySelection?
     let busyCleanup: Bool?
+    let disconnecting: Bool?
     let probe: ConnectionProbe?
 }
 
-private enum BridgeProcessError: LocalizedError {
+enum BridgeProcessError: LocalizedError {
     case helperUnavailable
     case adminApprovalRequired
     case signInRequired
@@ -22,7 +23,7 @@ private enum BridgeProcessError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .helperUnavailable:
-            return "Download Outlook Calendar Bridge again to restore its setup files."
+            return "Download Calendar Bridge again to restore its setup files."
         case .adminApprovalRequired:
             return "Microsoft requires approval from your Microsoft 365 administrator. Use the approval instructions in setup."
         case .signInRequired:
@@ -33,8 +34,12 @@ private enum BridgeProcessError: LocalizedError {
     }
 }
 
-private struct BridgeProcess {
-    private func lines(_ arguments: [String]) -> AsyncThrowingStream<String, Error> {
+struct BridgeProcess {
+    let signIn: MicrosoftSignIn
+
+    @MainActor init() { signIn = MicrosoftSignIn() }
+
+    private func lines(_ arguments: [String], authorization: Data?) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { stream in
             let executable = Bundle.main.bundleURL
                 .appendingPathComponent("Contents/Helpers/bridge-helper")
@@ -44,7 +49,15 @@ private struct BridgeProcess {
             process.arguments = arguments
             process.standardOutput = pipe
             process.standardError = pipe
-            process.standardInput = FileHandle.nullDevice
+            let input = authorization == nil ? nil : Pipe()
+            if let input {
+                var environment = ProcessInfo.processInfo.environment
+                environment["CALENDAR_BRIDGE_AUTH"] = "native"
+                process.environment = environment
+                process.standardInput = input
+            } else {
+                process.standardInput = FileHandle.nullDevice
+            }
 
             stream.onTermination = { @Sendable termination in
                 if case .cancelled = termination, process.isRunning {
@@ -59,6 +72,10 @@ private struct BridgeProcess {
                 do {
                     try process.run()
                     try? pipe.fileHandleForWriting.close()
+                    if let input, let authorization {
+                        defer { try? input.fileHandleForWriting.close() }
+                        try input.fileHandleForWriting.write(contentsOf: authorization)
+                    }
                     var buffer = Data()
                     var errorOutput = ""
                     while let chunk = try pipe.fileHandleForReading.read(upToCount: 4096), !chunk.isEmpty {
@@ -86,10 +103,17 @@ private struct BridgeProcess {
         }
     }
 
-    func output(_ arguments: [String]) async throws -> String {
+    @MainActor func output(_ arguments: [String]) async throws -> String {
         var result: [String] = []
-        for try await line in lines(arguments) {
-            result.append(line)
+        let authorization = try await signIn.authorize(arguments)
+        do {
+            for try await line in lines(arguments, authorization: authorization) {
+                result.append(line)
+            }
+            if authorization != nil { try signIn.commit() }
+        } catch {
+            if authorization != nil { signIn.discard() }
+            throw error
         }
         return result.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -100,7 +124,7 @@ private struct BridgeProcess {
             return .adminApprovalRequired
         }
         if message.contains("aadsts53003") {
-            return .failed("Your organization blocked sign-in to Microsoft Graph Command Line Tools. Contact your Microsoft 365 administrator.")
+            return .failed("Your organization blocked sign-in to \(MicrosoftApp.name). Contact your Microsoft 365 administrator.")
         }
         if ["refresh", "sync-two-way", "sync-busy"].contains(operation ?? "") {
             if message.contains("timed out") {
@@ -118,6 +142,11 @@ private struct BridgeProcess {
     }
 
     private static func failureMessage(for operation: String?, message: String) -> String {
+        if ["reset-sync", "stop-editing", "prepare-disconnect", "disconnect", "forget-local"].contains(operation ?? "") {
+            if message.contains("finish the connection test") { return "Run Test My Connection to finish cleanup first." }
+            if message.contains("appointments still need confirmation") { return "Sync Now to confirm your new appointments first." }
+            return "Account cleanup is incomplete. Check your calendar connection and try again."
+        }
         if message.contains("different outlook account") || message.contains("account mismatch") {
             return "Enter the primary email address for your Outlook calendar, then choose that same account in Microsoft sign-in."
         }
@@ -184,6 +213,8 @@ private final class BridgeModel: ObservableObject {
     @Published var notice: String?
     @Published var error: String?
     @Published private(set) var connected = false
+    @Published private(set) var disconnecting = false
+    @Published private(set) var accountMessage: String?
     @Published private(set) var twoWay = false
     @Published private(set) var twoWayError: String?
     @Published private(set) var busySelection = BusySelection()
@@ -256,6 +287,7 @@ private final class BridgeModel: ObservableObject {
     }
 
     var statusTitle: String {
+        if disconnecting { return "Finishing disconnect" }
         if error != nil { return "Sync needs attention" }
         if requiredApproval == .view || (requiredApproval == .edit && twoWay) { return "Microsoft needs admin approval" }
         if !issues.isEmpty { return "Calendar changes need review" }
@@ -279,6 +311,7 @@ private final class BridgeModel: ObservableObject {
     }
 
     private let process = BridgeProcess()
+    let updates = UpdateService()
     private let mirror = CalendarMirror()
     private var refreshLoop: Task<Void, Never>?
     private var lastRefreshAttempt = Date.distantPast
@@ -299,6 +332,7 @@ private final class BridgeModel: ObservableObject {
 
     func start() async {
         guard !runningFromInstaller, refreshLoop == nil else { return }
+        updates.start()
         refreshLoop = Task { [weak self] in
             var delay: TimeInterval = 60
             while !Task.isCancelled {
@@ -330,6 +364,7 @@ private final class BridgeModel: ObservableObject {
                 defer { notice = nil }
                 try await mirror.requestAccess()
             }
+            if disconnecting { await disconnect(); return }
             if !runTest && connected && mirror.hasAccess { await refresh() }
         } catch {
             report(error)
@@ -347,7 +382,7 @@ private final class BridgeModel: ObservableObject {
         guard notice == nil else { return }
         error = nil
         if runningFromInstaller {
-            error = "Move Outlook Calendar Bridge into Applications, then open it again."
+            error = "Move Calendar Bridge into Applications, then open it again."
             return
         }
         let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -361,13 +396,15 @@ private final class BridgeModel: ObservableObject {
             requestedApproval = nil
         }
         do {
-            _ = try await process.output(["install"])
+            if !MicrosoftApp.registered { _ = try await process.output(["install"]) }
             requestedApproval = twoWay ? .edit : .view
-            notice = "Finish signing in to Microsoft Graph Command Line Tools in your browser…"
+            notice = "Finish signing in to \(MicrosoftApp.name) in your browser…"
+            accountMessage = nil
             _ = try await process.output(["connect", "--account", address])
             authorized(twoWay ? .edit : .view)
             requestedApproval = nil
             try await loadAccount()
+            if disconnecting { return }
             notice = "Waiting for Calendar access…"
             try await mirror.requestAccess()
             if twoWay { try await syncCalendar() } else { try await applyCalendar() }
@@ -396,7 +433,7 @@ private final class BridgeModel: ObservableObject {
         error = nil
         twoWayError = nil
         requestedApproval = .edit
-        notice = "Allow Microsoft Graph Command Line Tools to edit your Outlook calendar…"
+        notice = "Allow \(MicrosoftApp.name) to edit your Outlook calendar…"
         defer {
             notice = nil
             requestedApproval = nil
@@ -416,6 +453,10 @@ private final class BridgeModel: ObservableObject {
     }
 
     func refreshIfDue() async {
+        if disconnecting {
+            if notice == nil && error == nil && !busyNeedsAttention { await disconnect() }
+            return
+        }
         guard connected, notice == nil, !waitingForSignIn,
               Date().timeIntervalSince(lastRefreshAttempt) >= 30 else { return }
         if mirror.binding != nil && mirror.hasAccess {
@@ -429,6 +470,7 @@ private final class BridgeModel: ObservableObject {
     }
 
     func refresh(_ decision: SyncDecision? = nil) async {
+        if disconnecting { await disconnect(); return }
         guard notice == nil else { return }
         lastRefreshAttempt = Date()
         if phone?.mode == .off && phone?.needsUpdate == true { updatePhone() }
@@ -515,7 +557,7 @@ private final class BridgeModel: ObservableObject {
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .seconds(15)) } catch { return }
                     guard let self else { return }
-                    if self.connected && self.notice == nil && self.mirror.hasAccess { self.updatePhone() }
+                    if self.connected && !self.disconnecting && self.notice == nil && self.mirror.hasAccess { self.updatePhone() }
                 }
             }
         }
@@ -544,8 +586,12 @@ private final class BridgeModel: ObservableObject {
             if let saved = approvalReminder, !saved.matches(account) { clearApproval() }
             accountKey = state.accountKey ?? ""
             twoWay = state.twoWay == true
+            disconnecting = state.disconnecting == true
             busySelection = state.busySelection ?? BusySelection()
             busyCleanup = state.busyCleanup == true
+            process.signIn.email = account
+            process.signIn.editing = twoWay
+            process.signIn.availability = busyCleanup || busySelection.mode != .off
             connected = true
         } else if state.error != nil && requiredApproval == nil {
             error = "Outlook is waiting to connect. Sign in to try again."
@@ -553,6 +599,7 @@ private final class BridgeModel: ObservableObject {
     }
 
     private func syncCalendar(_ decision: SyncDecision? = nil) async throws {
+        guard !disconnecting else { return }
         let refreshed = await updateBusy(refreshMirror: !twoWay)
         if let probe = pendingProbe { try? await cleanProbe(probe) }
         if twoWay {
@@ -646,6 +693,105 @@ private final class BridgeModel: ObservableObject {
         loginEnabled = service.status == .enabled
     }
 
+    func resetSync(stopEditing: Bool = false) async {
+        guard connected, notice == nil, !disconnecting else { return }
+        accountMessage = nil
+        error = nil
+        notice = "Checking the connection…"
+        defer { notice = nil }
+        do {
+            if stopEditing {
+                guard issues.isEmpty, pendingProbe == nil else {
+                    throw ConnectionCheckError("Resolve pending changes and finish connection testing first.")
+                }
+                _ = try await process.output(["stop-editing", "--owner", accountKey])
+                try await loadAccount()
+                issues = []
+                meetings = []
+                syncMessage = nil
+            } else {
+                _ = try await process.output(["reset-sync", "--owner", accountKey])
+            }
+            if !twoWay {
+                try await syncCalendar()
+                accountMessage = stopEditing ? "Two-way editing is off." : "Calendar refreshed from Outlook."
+            } else {
+                accountMessage = "Refresh history reset. Your saved edits will be checked on the next sync."
+            }
+        } catch { report(error) }
+    }
+
+    func disconnect(localOnly: Bool = false) async {
+        guard connected, notice == nil else { return }
+        error = nil
+        accountMessage = nil
+        notice = "Preparing to disconnect…"
+        defer { notice = nil }
+        do {
+            var kept = 0
+            if !localOnly {
+                if !disconnecting {
+                    guard issues.isEmpty && pendingProbe == nil else {
+                        throw ConnectionCheckError("Resolve pending changes and finish connection testing first.")
+                    }
+                    _ = try await process.output(["prepare-disconnect", "--owner", accountKey])
+                    disconnecting = true
+                    try await loadAccount()
+                }
+                if busyCleanup {
+                    await updateBusy()
+                    if busyCleanup {
+                        accountMessage = busyError ?? busyStatus?.message ?? "Removing private Busy blocks…"
+                        return
+                    }
+                }
+                notice = "Removing calendar copies…"
+                if let state = try mirror.phoneState() {
+                    guard state.account == accountKey else { throw ConnectionCheckError("Check your previous iPhone calendar first.") }
+                    phone = try mirror.syncPhone(account: accountKey, choosing: .off)
+                    if phone?.previous?.isEmpty == false {
+                        phone = try mirror.syncPhone(account: accountKey, action: .removePrevious)
+                    }
+                }
+                kept = try mirror.removeLinkedCopies(account: accountKey)
+            }
+            try process.signIn.forget()
+            _ = try await process.output([localOnly ? "forget-local" : "disconnect", "--owner", accountKey])
+            mirror.forgetBinding()
+            phoneSetupLoop?.cancel()
+            phoneSetupLoop = nil
+            if SMAppService.mainApp.status == .enabled { try? await SMAppService.mainApp.unregister() }
+            clearApproval()
+            for key in ["lastSyncError", "lastPhoneSyncError", "lastConnectionTest", "outlookConnectionTestEvent"] {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+            connected = false
+            email = ""
+            accountKey = ""
+            disconnecting = false
+            busySelection = BusySelection()
+            busyStatus = nil
+            busyCleanup = false
+            busyError = nil
+            phone = nil
+            phoneError = nil
+            checks = [:]
+            lastTestDate = nil
+            pendingProbe = nil
+            calendar = nil
+            calendarHelp = nil
+            twoWay = false
+            twoWayError = nil
+            syncMessage = nil
+            waitingForSignIn = false
+            meetings = []
+            issues = []
+            accountMessage = localOnly ? "Account forgotten. Calendar events were left in place." :
+                (kept == 0 ? "Disconnected. You can connect another account." :
+                 "Disconnected. \(kept) changed or unverified copies were left on this Mac.")
+        } catch { report(error) }
+    }
+
     private func cleanProbe(_ probe: ConnectionProbe) async throws {
         var localError: Error?
         do { try mirror.removeProbe(probe) } catch { localError = error }
@@ -656,7 +802,7 @@ private final class BridgeModel: ObservableObject {
     }
 
     func testConnection() async {
-        guard notice == nil else { return }
+        guard notice == nil, !disconnecting else { return }
         notice = "Testing your calendar connection…"
         checks = [:]
         defer {
@@ -676,6 +822,7 @@ private final class BridgeModel: ObservableObject {
         var checkedAvailability = false
         do {
             try await loadAccount()
+            guard !disconnecting else { throw ConnectionCheckError("Finish disconnecting in Account settings.") }
             calendar = mirror.summary
             guard connected else { throw ConnectionCheckError("Open setup and choose Connect Outlook to sign in.") }
             lastRefreshAttempt = Date()
@@ -763,6 +910,8 @@ private final class BridgeModel: ObservableObject {
 private struct SetupView: View {
     @ObservedObject var model: BridgeModel
     @State private var showMeetings = false
+    @State private var showAccount = false
+    @State private var showAbout = false
     @State private var showPhone = ProcessInfo.processInfo.arguments.contains("--show-iphone-setup")
     @State private var showAvailability = ProcessInfo.processInfo.arguments.contains("--show-availability")
     @Environment(\.openWindow) private var openWindow
@@ -786,7 +935,16 @@ private struct SetupView: View {
                 }
             }
 
-            if model.connected {
+            if model.disconnecting {
+                Text(model.accountMessage ?? "The bridge is removing upcoming Busy blocks and calendar copies. You can leave this window open or return later.")
+                    .fixedSize(horizontal: false, vertical: true)
+                if let notice = model.notice { ProgressView(notice).controlSize(.small) }
+                HStack {
+                    Button("Continue Disconnect") { Task { await model.disconnect() } }
+                    Button("Reconnect…") { Task { await model.connect() } }
+                    Button("Account…") { showAccount = true }
+                }.disabled(model.notice != nil)
+            } else if model.connected {
                 if let calendar = model.calendar {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Outlook (On My Mac)").font(.headline)
@@ -830,6 +988,7 @@ private struct SetupView: View {
                         .disabled(model.notice != nil)
                 }
             } else {
+                if let message = model.accountMessage { Text(message).font(.callout) }
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Primary Outlook work email")
                         .font(.callout.weight(.medium))
@@ -845,11 +1004,15 @@ private struct SetupView: View {
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .disabled(model.notice != nil || model.email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                Text("Sign in with the same account in your browser. Microsoft lists the app as **Microsoft Graph Command Line Tools**, published by **Microsoft Corporation**.")
-                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+                if MicrosoftApp.registered {
+                    Text("Choose the same account in the Microsoft sign-in window. Viewing events starts with read-only access.").font(.callout)
+                } else {
+                    Text("Sign in with the same account in your browser. Microsoft lists the app as **Microsoft Graph Command Line Tools**, published by **Microsoft Corporation**.")
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                }
             }
 
-            if model.calendar == nil, let notice = model.notice {
+            if model.calendar == nil, !model.disconnecting, let notice = model.notice {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text(notice).foregroundStyle(.secondary)
@@ -867,7 +1030,7 @@ private struct SetupView: View {
                     Button("Open Apple Calendar") { model.openCalendar() }
                 }
             }
-            if model.calendar != nil || model.phone != nil || model.phoneError != nil || model.busySummary != nil {
+            if !model.disconnecting && (model.calendar != nil || model.phone != nil || model.phoneError != nil || model.busySummary != nil) {
                 Divider()
                 if model.calendar != nil || model.busySummary != nil {
                     HStack {
@@ -896,7 +1059,7 @@ private struct SetupView: View {
                     }
                 }
             }
-            if model.calendar != nil && !model.twoWay {
+            if model.calendar != nil && !model.twoWay && !model.disconnecting {
                 VStack(alignment: .leading, spacing: 6) {
                     Button { Task { await model.enableTwoWay() } } label: {
                         Label("Enable Two-Way Sync", systemImage: "arrow.left.arrow.right")
@@ -913,10 +1076,11 @@ private struct SetupView: View {
                 ApprovalHelp(approval: approval, required: model.requiredApproval == approval,
                              retryButton: model.retryButton(for: approval))
             }
-            if model.connected {
+            if model.connected && !model.disconnecting {
                 Divider()
                 HStack {
                     ConnectionTestButton(model: model)
+                    Button("Account…") { showAccount = true }
                     Spacer()
                     if model.calendar != nil && !model.loginEnabled {
                         Button("Open at Login") { model.enableLogin() }
@@ -931,6 +1095,7 @@ private struct SetupView: View {
                 Text("A temporary test appointment is awaiting cleanup. Sync Now or Test My Connection will retry.")
                     .font(.callout)
             }
+            AboutButton(service: model.updates, presenting: $showAbout)
         }
         .padding(24)
         .frame(width: 510)
@@ -938,8 +1103,93 @@ private struct SetupView: View {
         .sheet(isPresented: $showMeetings) { MeetingView(model: model) }
         .sheet(isPresented: $showPhone) { PhoneSettingsView(model: model) }
         .sheet(isPresented: $showAvailability) { BusySettingsView(model: model) }
+        .sheet(isPresented: $showAccount) { AccountSettingsView(model: model) }
+        .sheet(isPresented: $showAbout) { AboutSettingsView(service: model.updates) }
         .onAppear {
             if model.takeLaunchTestWindow() { openWindow(id: "connection-test") }
+        }
+    }
+}
+
+private struct AboutButton: View {
+    @ObservedObject var service: UpdateService
+    @Binding var presenting: Bool
+    var body: some View {
+        Button {
+            presenting = true
+        } label: {
+            Label(service.version.map { "Update available · \($0)" } ?? "Privacy, terms and updates", systemImage: "info.circle")
+        }.buttonStyle(.link).font(.callout)
+    }
+}
+
+private struct AccountSettingsView: View {
+    @ObservedObject var model: BridgeModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var action: AccountAction?
+
+    private enum AccountAction: String, Identifiable {
+        case stop = "Turn Off Editing", disconnect = "Disconnect", forget = "Forget Locally"
+        var id: String { rawValue }
+        var detail: String {
+            switch self {
+            case .stop: return "Outlook will replace any unsynced edits to linked events. Save pending edits first. Private Busy time will keep syncing."
+            case .disconnect: return "Remove upcoming Busy blocks created by the bridge, its iCloud copies and unchanged Mac copies. The bridge clears its local account data. Original calendar events stay in place. You can connect another account afterward."
+            case .forget: return "Use only if you lost access. This erases local settings and tracking records. All calendar copies and Busy blocks stay in place. You will need to remove them manually."
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Account and privacy", systemImage: "person.crop.circle").font(.title2.bold())
+            Text(verbatim: model.email).textSelection(.enabled)
+            Divider()
+            if !model.disconnecting {
+                Button("Reset Sync") { Task { await model.resetSync() } }
+                Text("Rebuild refresh history while keeping your sign-in, calendars and Busy blocks linked.")
+                    .font(.callout).foregroundStyle(.secondary)
+                if model.twoWay {
+                    Button("Turn Off Two-Way Editing…") { action = .stop }
+                }
+                Divider()
+            }
+            Text("Switch accounts").font(.headline)
+            Text("Disconnect first, then sign in with another work email. Keep this Mac awake until cleanup finishes.").font(.callout)
+            HStack {
+                Button(model.disconnecting ? "Continue Disconnect" : "Disconnect…", role: .destructive) {
+                    if model.disconnecting { Task { await model.disconnect() } }
+                    else { action = .disconnect }
+                }
+                if model.disconnecting || model.error != nil || model.pendingProbe != nil {
+                    Button("Forget Locally…") { action = .forget }
+                }
+            }
+            Text("Disconnecting leaves Microsoft permissions in place. You can review or revoke them in Microsoft My Apps.")
+                .font(.callout).foregroundStyle(.secondary)
+            if !MicrosoftApp.registered {
+                Text("This preview uses the shared Microsoft Graph Command Line Tools sign-in. Revoking access may affect other tools.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Link("Manage Microsoft permissions", destination: URL(string: "https://myapps.microsoft.com/")!)
+            if let message = model.notice {
+                HStack { ProgressView().controlSize(.small); Text(message) }
+            } else if let result = model.error ?? model.accountMessage {
+                Text(result).font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack { Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.cancelAction) }
+        }
+        .frame(width: 414, alignment: .leading).fixedSize(horizontal: false, vertical: true).padding(24)
+        .disabled(model.notice != nil)
+        .onChange(of: model.connected) { _, connected in if !connected { dismiss() } }
+        .alert(item: $action) { chosen in
+            Alert(title: Text(chosen.rawValue + "?"), message: Text(chosen.detail),
+                  primaryButton: .destructive(Text(chosen.rawValue)) {
+                      Task {
+                          if chosen == .stop { await model.resetSync(stopEditing: true) }
+                          else { await model.disconnect(localOnly: chosen == .forget) }
+                      }
+                  }, secondaryButton: .cancel())
         }
     }
 }
@@ -1125,7 +1375,7 @@ private struct InstallView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Move the bridge to Applications").font(.title2.bold())
-            Text("In the downloaded disk image, drag **Outlook Calendar Bridge** onto **Applications**. Open the copy in Applications to connect your work calendar.")
+            Text("In the downloaded disk image, drag **Calendar Bridge** onto **Applications**. Open the copy in Applications to connect your work calendar.")
                 .fixedSize(horizontal: false, vertical: true)
             Button("Return to Finder") {
                 let bundle = Bundle.main.bundleURL
@@ -1256,12 +1506,12 @@ private struct BridgeMenu: View {
             .disabled(model.calendar == nil || model.notice != nil)
         ConnectionTestButton(model: model)
         Button("Open Apple Calendar") { model.openCalendar() }
-        Button("Open Outlook Calendar Bridge…") {
+        Button("Open Calendar Bridge…") {
             openWindow(id: "setup")
             NSApp.activate(ignoringOtherApps: true)
         }
         Divider()
-        Button("Quit Outlook Calendar Bridge") { NSApp.terminate(nil) }
+        Button("Quit Calendar Bridge") { NSApp.terminate(nil) }
     }
 }
 
@@ -1391,12 +1641,14 @@ private final class BridgeAppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+#if !BRIDGE_TESTS
 @main
+#endif
 struct OutlookCalendarBridgeApp: App {
     @NSApplicationDelegateAdaptor(BridgeAppDelegate.self) private var delegate
 
     var body: some Scene {
-        Window("Outlook Calendar Bridge", id: "setup") {
+        Window("Calendar Bridge", id: "setup") {
             if delegate.model.runningFromInstaller { InstallView() }
             else { SetupView(model: delegate.model) }
         }
@@ -1405,7 +1657,7 @@ struct OutlookCalendarBridgeApp: App {
             ConnectionTestView(model: delegate.model)
         }
         .windowResizability(.contentSize)
-        MenuBarExtra("Outlook Calendar Bridge", systemImage: "calendar.badge.clock",
+        MenuBarExtra("Calendar Bridge", systemImage: "calendar.badge.clock",
                      isInserted: .constant(!delegate.model.runningFromInstaller)) {
             BridgeMenu(model: delegate.model)
         }

@@ -298,6 +298,45 @@ final class CalendarMirror {
         UserDefaults.standard.set(try JSONEncoder().encode(value), forKey: bindingKey)
     }
 
+    // Disconnect is narrower than deleting a calendar. A user can put unrelated
+    // events in the same calendar or move an appointment to a different one.
+    func removeLinkedCopies(account: String) throws -> Int {
+        guard let binding else { return 0 }
+        guard hasAccess else { throw CalendarMirrorError.accessRequired }
+        store.reset()
+        guard let calendar = store.calendar(withIdentifier: binding.calendarID),
+              calendar.source?.sourceType == .local, calendar.allowsContentModifications else {
+            throw CalendarMirrorError.linkedCalendarUnavailable
+        }
+        let links = try eventLinks(in: calendar, account: account)
+        let snapshot = try latestSnapshot()
+        guard snapshot.accountKey == account else { throw CalendarMirrorError.invalidSnapshot }
+        let expected = Dictionary(snapshot.events.map { ($0.uid, $0) }, uniquingKeysWith: { first, _ in first })
+        let dates = CalendarDates(self)
+        var preserved = 0
+        var changed = false
+        defer { store.reset() }
+        for (id, entry) in links.entries {
+            guard let item = store.calendarItem(withIdentifier: id) as? EKEvent,
+                  item.calendar.calendarIdentifier == binding.calendarID else { continue }
+            guard let original = expected[entry.uid], !item.hasAttendees, !item.hasRecurrenceRules,
+                  !item.hasNotes, !item.isDetached, dates.values(item).matches(original.values),
+                  links.ownsURL(id: id, uid: entry.uid, current: item.url) else {
+                preserved += 1
+                continue
+            }
+            try store.remove(item, span: .thisEvent, commit: false)
+            changed = true
+        }
+        if changed { try store.commit() }
+        return preserved
+    }
+
+    func forgetBinding() {
+        UserDefaults.standard.removeObject(forKey: bindingKey)
+        store.reset()
+    }
+
     func dateFormatter(format: String, zone: TimeZone) -> DateFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")

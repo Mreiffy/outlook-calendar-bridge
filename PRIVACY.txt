@@ -1,0 +1,29 @@
+Calendar Bridge privacy notice
+Preview edition • December 12, 2026
+
+Calendar Bridge runs on your Mac. It connects your primary Microsoft 365 work or school calendar with Apple Calendar. The software does not send calendar contents to a server operated by the app publisher. It includes no advertising or analytics service.
+
+What you allow
+
+Microsoft handles sign-in. Viewing starts with delegated Calendars.ReadBasic. Private availability and optional two-way editing require Calendars.ReadWrite. Microsoft grants that permission for your calendars, even though the bridge uses your primary calendar. macOS requires Full Calendar Access to maintain copies. This lets the app read other calendars. It uses the calendars you select when availability sharing is on. Follow your employer’s data policies, particularly for iCloud.
+
+Where your information goes
+
+• Microsoft supplies calendar dates, titles, locations, links, availability, reminders and identifiers. Incremental responses may also include notes and attendees. The bridge excludes those details from its saved views. Private, personal and confidential meetings are masked in the Apple copy.
+• Your Mac stores the work email, settings, calendar identifiers, a rolling snapshot, change tracking information, links and records used to avoid duplicates and reconcile edits. These files are inside your local user account. Your device backups may include them. Registered builds keep Microsoft refresh credentials in macOS Keychain. The community preview uses Microsoft Graph PowerShell’s shared sign-in.
+• If you enable private availability, the bridge uses dates, times and local comparisons of titles and identifiers to recognize existing work events. It sends Microsoft start and end times, a private Busy label, sync identifiers and availability settings. Personal titles, locations, notes, calendar names and guests are excluded. People with access to your schedule can infer when you are occupied.
+• Two-way editing can send changes to Microsoft, including titles and locations. Meeting updates, responses and cancellations may notify other people.
+• If you turn on the iPhone copy, iCloud receives times, reminders and sync markers. Event details mode also sends non-private titles and locations. Use a private, unshared calendar.
+• The community build downloads Microsoft components from GitHub and PowerShell Gallery. Optional preview update checks contact GitHub. Commercial updates use the publisher’s signed update feed. Network providers can receive ordinary connection information such as your IP address. Calendar contents are not part of update checks.
+
+Control, retention and deletion
+
+The bridge needs to keep running on an awake, connected Mac. Its working view normally covers 30 days behind and 365 days ahead. Historical digests and receipts can remain for several weeks to prevent duplicate events. The last successful view remains until replaced or removed.
+
+To remove the integration before uninstalling, open Account and choose Disconnect. Keep the Mac online until the sign-in screen returns. This turns off synchronization, removes tracked upcoming private blocks, removes managed iCloud copies and unchanged, recognized Mac copies, and clears linked settings and local sync records. It leaves original appointments, past Busy blocks, calendar containers, edited or unrecognized items and external backups in place. Review any retained copies in Calendar.
+
+If access is permanently lost, Forget Locally clears this Mac’s bridge records. It leaves calendar entries in place. Remove unwanted copies manually. Dragging the app to the Trash alone does not remove its data. You may then remove the Calendar Bridge application and its remaining tools in ~/Library/Application Support/Outlook Calendar Bridge. Only remove that folder after completing cleanup.
+
+Review Microsoft access at https://myapps.microsoft.com or https://account.live.com/consent/Manage. Your administrator may need to remove organizational consent. The community sign-in is shared with Microsoft Graph Command Line Tools. Revoking it may affect other tools. Revoke Apple permission in System Settings → Privacy & Security → Calendars.
+
+For support, contact the person who provided your preview. Do not send event contents, authorization links, calendar files or authentication details. Microsoft and Apple each apply their own privacy policies to their services.

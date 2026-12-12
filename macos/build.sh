@@ -7,6 +7,7 @@ python="${BUILD_PYTHON:-python3}"
 architecture="${BRIDGE_ARCH:-$(uname -m)}"
 identity="${DEVELOPER_ID:-}"
 notary_profile="${NOTARY_PROFILE:-}"
+edition="${BRIDGE_EDITION:-community}"
 minimum="${BRIDGE_MIN_MACOS:-14.0}"
 work=$(/usr/bin/mktemp -d)
 trap '/bin/rm -rf -- "$work"' EXIT
@@ -37,22 +38,44 @@ esac
 
 mkdir -p "$output"
 output="$(cd "$output" && pwd)"
-name="Outlook Calendar Bridge"
+name="Calendar Bridge"
 app="$output/$name.app"
 bundle="$work/$name.app"
 mkdir -p "$bundle/Contents/"{MacOS,Helpers,Resources}
 cp "$source_root/macos/Info.plist" "$bundle/Contents/"
+"$python" "$source_root/macos/configure.py" "$bundle/Contents/Info.plist"
 /usr/bin/plutil -replace LSMinimumSystemVersion -string "$minimum" "$bundle/Contents/Info.plist"
 cp "$source_root"/{LICENSE,UNICODE-LICENSE.txt} "$bundle/Contents/Resources/"
 cp "$source_root/macos/THIRD-PARTY-NOTICES.txt" "$bundle/Contents/Resources/"
+cp "$source_root"/{PRIVACY,TERMS}.txt "$bundle/Contents/Resources/"
+swift_flags=(-parse-as-library -swift-version 5)
+if [[ "$edition" == commercial ]]; then
+  # Verify the pinned upstream framework before signing it with our Developer ID.
+  /usr/bin/curl --fail --location --silent --show-error --retry 2 --max-time 120 'https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-2.10.1.tar.xz' -o "$work/sparkle.tar.xz"
+  printf '%s  %s\n' 1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27 "$work/sparkle.tar.xz" | /usr/bin/shasum -a 256 -c -
+  mkdir "$work/sparkle"
+  /usr/bin/tar -xf "$work/sparkle.tar.xz" -C "$work/sparkle"
+  /usr/bin/codesign --verify --deep --strict "$work/sparkle/Sparkle.framework"
+  mkdir "$bundle/Contents/Frameworks"
+  framework="$bundle/Contents/Frameworks/Sparkle.framework"
+  /usr/bin/ditto "$work/sparkle/Sparkle.framework" "$framework"
+  cp "$work/sparkle/LICENSE" "$bundle/Contents/Resources/Sparkle-LICENSE.txt"
+  for service in XPCServices/Downloader.xpc XPCServices/Installer.xpc Autoupdate Updater.app; do
+    /usr/bin/codesign --force --options runtime --timestamp --preserve-metadata=entitlements \
+      --sign "$identity" "$framework/Versions/B/$service"
+  done
+  /usr/bin/codesign --force --options runtime --timestamp --sign "$identity" "$framework"
+  swift_flags+=(-D SIGNED_UPDATES -F "$bundle/Contents/Frameworks" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
+fi
 
 # Build a standalone helper with its own Python runtime.
 freeze=("$python" -m PyInstaller --noconfirm --onefile
   --target-architecture "$architecture" --name bridge-helper
   --distpath "$work/helper" --workpath "$work/work" --specpath "$work"
-  --add-data "$source_root/graph.ps1:."
-  --add-data "$source_root/install-tools.sh:."
   --add-data "$source_root/windows-zones.json:.")
+if [[ "$edition" == community ]]; then
+  freeze+=(--add-data "$source_root/graph.ps1:." --add-data "$source_root/install-tools.sh:.")
+fi
 if [[ -n "$identity" ]]; then
   freeze+=(--codesign-identity "$identity")
 fi
@@ -62,11 +85,12 @@ cp "$work/helper/bridge-helper" "$bundle/Contents/Helpers/"
 
 sdk=$(/usr/bin/xcrun --sdk macosx --show-sdk-path)
 for slice in "${slices[@]}"; do
-  /usr/bin/xcrun swiftc -O -parse-as-library -swift-version 5 -sdk "$sdk" \
+  /usr/bin/xcrun swiftc -O "${swift_flags[@]}" -sdk "$sdk" \
     -target "$slice-apple-macosx$minimum" "$source_root/macos/OutlookCalendarBridge.swift" \
     "$source_root/macos/CalendarMirror.swift" "$source_root/macos/MacEventLinks.swift" "$source_root/macos/TwoWayCalendar.swift" \
     "$source_root/macos/ConnectionTest.swift" "$source_root/macos/PhoneCalendar.swift" "$source_root/macos/PhonePairing.swift" \
     "$source_root/macos/OutlookAvailability.swift" \
+    "$source_root/macos/MicrosoftSignIn.swift" "$source_root/macos/Updates.swift" \
     -o "$work/OutlookCalendarBridge-$slice"
 done
 if [[ "$architecture" == universal2 ]]; then
@@ -105,9 +129,12 @@ if [[ -n "$notary_profile" ]]; then copy_flags=(--noacl); fi
 mkdir "$work/disk"
 ln -s /Applications "$work/disk/Applications"
 cp "$source_root/macos/Start Here.txt" "$work/disk/Start Here.txt"
+if [[ "$edition" != community ]]; then
+  cp "$source_root/macos/Registered Setup.txt" "$work/disk/Start Here.txt"
+fi
 /usr/bin/ditto "${copy_flags[@]}" "$bundle" "$work/disk/$name.app"
 if [[ -n "$notary_profile" ]]; then /usr/bin/xcrun stapler validate "$work/disk/$name.app"; fi
-dmg="$output/Outlook-Calendar-Bridge-$architecture.dmg"
+dmg="$output/Calendar-Bridge-$architecture.dmg"
 /usr/bin/hdiutil create -quiet -ov -format UDZO -fs HFS+ -volname "$name" \
   -srcfolder "$work/disk" "$dmg"
 if [[ -n "$identity" ]]; then
@@ -116,5 +143,13 @@ fi
 if [[ -n "$notary_profile" ]]; then
   notarize "$dmg" "$dmg"
   /usr/sbin/spctl --assess --type open --context context:primary-signature "$dmg"
+fi
+if [[ "$edition" == commercial ]]; then
+  # Stage a versioned, signed feed locally. Publishing is a separate release decision.
+  mkdir -p "$output/updates"
+  version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$bundle/Contents/Info.plist")
+  cp "$dmg" "$output/updates/Calendar-Bridge-$version.dmg"
+  "$work/sparkle/bin/generate_appcast" --download-url-prefix "${BRIDGE_UPDATE_FEED%/*}/" \
+    -o "$output/updates/${BRIDGE_UPDATE_FEED##*/}" "$output/updates"
 fi
 printf 'Application: %s\nDisk image: %s\n' "$app" "$dmg"
