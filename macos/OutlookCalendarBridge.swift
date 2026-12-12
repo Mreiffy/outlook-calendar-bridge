@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import ServiceManagement
 import SwiftUI
 
 private struct BridgeSnapshot: Decodable {
@@ -229,7 +228,8 @@ private final class BridgeModel: ObservableObject {
     private var accountKey = ""
     private var waitingForSignIn = false
     @Published private(set) var calendar: CalendarMirrorSummary?
-    @Published private(set) var loginEnabled = SMAppService.mainApp.status == .enabled
+    let login = LoginItem()
+    @Published var closeSetupAfterLogin = false
     @Published private(set) var calendarHelp: CalendarHelp?
     @Published private(set) var requestedApproval: Approval?
     @Published private var approvalReminder: ApprovalReminder?
@@ -330,7 +330,7 @@ private final class BridgeModel: ObservableObject {
         !busyNeedsAttention && busyStatus?.complete == false
     }
 
-    func start() async {
+    func start(atLogin: Bool) async {
         guard !runningFromInstaller, refreshLoop == nil else { return }
         updates.start()
         refreshLoop = Task { [weak self] in
@@ -359,6 +359,12 @@ private final class BridgeModel: ObservableObject {
         do {
             try await loadAccount()
             calendar = mirror.summary
+            if connected && !disconnecting && arguments.contains("--enable-open-at-login") {
+                await login.setEnabled(true)
+            }
+            if atLogin && connected && !disconnecting && mirror.hasAccess && calendar != nil && !runTest && !finishSetup {
+                closeSetupAfterLogin = true
+            }
             if connected && !mirror.hasAccess && (twoWay || finishSetup || mirror.awaitingPermissionForLinkedCalendar) {
                 notice = "Choose Allow Full Access in the macOS Calendar prompt…"
                 defer { notice = nil }
@@ -408,7 +414,6 @@ private final class BridgeModel: ObservableObject {
             notice = "Waiting for Calendar access…"
             try await mirror.requestAccess()
             if twoWay { try await syncCalendar() } else { try await applyCalendar() }
-            registerAtLogin()
         } catch {
             report(error)
         }
@@ -422,7 +427,6 @@ private final class BridgeModel: ObservableObject {
         do {
             try await mirror.requestAccess()
             try await syncCalendar()
-            registerAtLogin()
         } catch {
             report(error)
         }
@@ -446,7 +450,6 @@ private final class BridgeModel: ObservableObject {
             notice = "Waiting for Calendar access…"
             try await mirror.requestAccess()
             try await syncCalendar()
-            registerAtLogin()
         } catch {
             report(error)
         }
@@ -509,7 +512,6 @@ private final class BridgeModel: ObservableObject {
             try await loadAccount()
             busyStatus = nil
             await updateBusy()
-            registerAtLogin()
         } catch {
             busyError = error.localizedDescription
             if let failure = error as? BridgeProcessError, case .adminApprovalRequired = failure { report(failure) }
@@ -566,14 +568,6 @@ private final class BridgeModel: ObservableObject {
     func openCalendarPrivacy() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
             NSWorkspace.shared.open(url)
-        }
-    }
-
-    func enableLogin() {
-        if SMAppService.mainApp.status == .requiresApproval {
-            SMAppService.openSystemSettingsLoginItems()
-        } else {
-            registerAtLogin()
         }
     }
 
@@ -685,14 +679,6 @@ private final class BridgeModel: ObservableObject {
         UserDefaults.standard.set(diagnostic, forKey: "lastSyncError")
     }
 
-    private func registerAtLogin() {
-        let service = SMAppService.mainApp
-        if service.status == .notRegistered {
-            try? service.register()
-        }
-        loginEnabled = service.status == .enabled
-    }
-
     func resetSync(stopEditing: Bool = false) async {
         guard connected, notice == nil, !disconnecting else { return }
         accountMessage = nil
@@ -722,7 +708,7 @@ private final class BridgeModel: ObservableObject {
     }
 
     func disconnect(localOnly: Bool = false) async {
-        guard connected, notice == nil else { return }
+        guard connected, notice == nil, !login.changing else { return }
         error = nil
         accountMessage = nil
         notice = "Preparing to disconnect…"
@@ -760,7 +746,7 @@ private final class BridgeModel: ObservableObject {
             mirror.forgetBinding()
             phoneSetupLoop?.cancel()
             phoneSetupLoop = nil
-            if SMAppService.mainApp.status == .enabled { try? await SMAppService.mainApp.unregister() }
+            await login.setEnabled(false)
             clearApproval()
             for key in ["lastSyncError", "lastPhoneSyncError", "lastConnectionTest", "outlookConnectionTestEvent"] {
                 UserDefaults.standard.removeObject(forKey: key)
@@ -789,6 +775,9 @@ private final class BridgeModel: ObservableObject {
             accountMessage = localOnly ? "Account forgotten. Calendar events were left in place." :
                 (kept == 0 ? "Disconnected. You can connect another account." :
                  "Disconnected. \(kept) changed or unverified copies were left on this Mac.")
+            if login.enabled {
+                accountMessage = (accountMessage ?? "") + " Remove Calendar Bridge from Login Items in System Settings."
+            }
         } catch { report(error) }
     }
 
@@ -812,7 +801,9 @@ private final class BridgeModel: ObservableObject {
             }
             let completed = Date()
             let states = Dictionary(uniqueKeysWithValues: checks.map { ($0.key.rawValue, $0.value.state.rawValue) })
-            UserDefaults.standard.set(["date": completed, "checks": states], forKey: "lastConnectionTest")
+            login.refresh()
+            UserDefaults.standard.set(["date": completed, "checks": states, "openAtLogin": login.diagnostic],
+                                      forKey: "lastConnectionTest")
             lastTestDate = completed
         }
         let access = mirror.hasAccess
@@ -909,6 +900,7 @@ private final class BridgeModel: ObservableObject {
 
 private struct SetupView: View {
     @ObservedObject var model: BridgeModel
+    @Environment(\.dismiss) private var dismiss
     @State private var showMeetings = false
     @State private var showAccount = false
     @State private var showAbout = false
@@ -1078,13 +1070,12 @@ private struct SetupView: View {
             }
             if model.connected && !model.disconnecting {
                 Divider()
+                LoginItemControl(login: model.login)
+                Divider()
                 HStack {
                     ConnectionTestButton(model: model)
                     Button("Account…") { showAccount = true }
                     Spacer()
-                    if model.calendar != nil && !model.loginEnabled {
-                        Button("Open at Login") { model.enableLogin() }
-                    }
                 }
             }
             if model.twoWay {
@@ -1107,6 +1098,12 @@ private struct SetupView: View {
         .sheet(isPresented: $showAbout) { AboutSettingsView(service: model.updates) }
         .onAppear {
             if model.takeLaunchTestWindow() { openWindow(id: "connection-test") }
+        }
+        .onChange(of: model.closeSetupAfterLogin, initial: true) { _, close in
+            if close {
+                model.closeSetupAfterLogin = false
+                dismiss()
+            }
         }
     }
 }
@@ -1510,6 +1507,10 @@ private struct BridgeMenu: View {
             openWindow(id: "setup")
             NSApp.activate(ignoringOtherApps: true)
         }
+        if model.connected && !model.disconnecting {
+            Divider()
+            LoginItemControl(login: model.login, inMenu: true)
+        }
         Divider()
         Button("Quit Calendar Bridge") { NSApp.terminate(nil) }
     }
@@ -1624,7 +1625,12 @@ private final class BridgeAppDelegate: NSObject, NSApplicationDelegate {
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self, selector: #selector(refreshOnWake), name: NSWorkspace.didWakeNotification, object: nil)
         workspace.addObserver(self, selector: #selector(appActivated(_:)), name: NSWorkspace.didActivateApplicationNotification, object: nil)
-        Task { await model.start() }
+        let atLogin = LoginItem.isLoginLaunch(NSAppleEventManager.shared().currentAppleEvent)
+        Task { await model.start(atLogin: atLogin) }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        model.login.refresh()
     }
 
     @objc private func refreshOnWake() {
@@ -1632,6 +1638,7 @@ private final class BridgeAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func appActivated(_ notification: Notification) {
+        model.login.refresh()
         let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
         if app?.bundleIdentifier == "com.apple.iCal" { refreshOnWake() }
     }
