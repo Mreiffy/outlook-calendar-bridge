@@ -1,18 +1,28 @@
-# Outlook Calendar Bridge
+# Calendar Bridge
 
 See your Microsoft 365 work or school calendar in Apple Calendar on your Mac. The bridge adds a calendar called **Outlook (On My Mac)** and keeps it up to date while the app is running. You can also use your Apple calendars to reserve private Busy time in Outlook.
 
-**[Download v0.6.1 for Mac (.dmg)](https://github.com/Mreiffy/outlook-calendar-bridge/releases/download/v0.6.1/Outlook-Calendar-Bridge.dmg)** · macOS 14 or later · Apple silicon and Intel
+**[Download Calendar Bridge 0.7.0 for Mac (.dmg)](https://github.com/Mreiffy/outlook-calendar-bridge/releases/download/v0.7.0/Calendar-Bridge.dmg)** · Free preview · macOS 14 or later · Apple silicon and Intel
+
+The app is free and open source. You'll need a work or school Microsoft 365 account. Your organization may require approval. Apple has not notarized this preview, so macOS may ask you to confirm before opening it. [Release notes and checksum](https://github.com/Mreiffy/outlook-calendar-bridge/releases/tag/v0.7.0) · [Privacy](PRIVACY.txt) · [Preview terms](TERMS.txt)
 
 To see the same Outlook events on your phone, [connect Apple Calendar on iPhone](#connect-apple-calendar-on-iphone).
 
+## Upgrade without duplicates
+
+**Outlook Calendar Bridge is now called Calendar Bridge.** If this is your first install, skip to [Connect your calendar](#connect-your-calendar).
+
+1. Quit the old app from its calendar icon in the Mac menu bar. Leave your account connected so the new version can recognize your existing events and Busy blocks.
+2. Move the old **Outlook Calendar Bridge.app** to the Trash. Keep the calendar in Apple Calendar and leave the app's data folder in place. Copy **Calendar Bridge.app** from the disk image into the same Applications folder. Use only one copy.
+3. Open **Calendar Bridge**. If prompted, allow full Calendar access. Choose **Test My Connection** to check your calendar. If you previously used **Open at Login**, confirm it's still enabled.
+
 ## Connect your calendar
 
-1. Open the download and drag **Outlook Calendar Bridge** onto **Applications** in the same window. Open the app from Applications. The disk image includes a **Start Here** guide.
-2. Enter your primary work email and click **Connect Outlook**. The bridge sets up Microsoft’s sign-in components automatically. In your browser, Microsoft calls the app **Microsoft Graph Command Line Tools** and lists **Microsoft Corporation** as the publisher. Sign in with the same work account. The initial connection reads your calendar.
+1. Open the download and drag **Calendar Bridge** onto **Applications** in the same window. Open the app from Applications. The disk image includes a **Start Here** guide.
+2. Enter your primary work email and click **Connect Outlook**. Sign in with that same account in your browser. The app downloads the required components on first connection. Microsoft calls the sign-in app **Microsoft Graph Command Line Tools** and lists **Microsoft Corporation** as the publisher.
 3. When macOS asks about Calendars, choose **Allow Full Access** so the bridge can update its own local calendar. When **View-only sync is on** appears, click **Open Apple Calendar**. Look for **Outlook (On My Mac)** in the sidebar. Choose **View → Show Calendar List** if the sidebar is hidden.
 
-**If macOS cannot verify the developer**, this preview still awaits Apple notarization. After trying to open it from Applications, choose **System Settings → Privacy & Security → Open Anyway** if you trust the download. Your IT team may manage this setting on a work Mac. [Apple’s opening instructions](https://support.apple.com/en-us/102445)
+**If macOS cannot verify the developer**, the community preview uses an ad hoc signature and has no Apple notarization. After trying to open it from Applications, choose **System Settings → Privacy & Security → Open Anyway** if you trust the download. Your IT team may manage this setting on a work Mac. [Apple’s opening instructions](https://support.apple.com/en-us/102445)
 
 **If Microsoft shows Approval required**, expand **Microsoft asking for admin approval?** in the bridge. Click **Copy justification**, paste it in Microsoft’s form and select **Request approval**. When Microsoft reports that admin approval is required, the bridge opens the instructions and remembers the work email and requested permission on this Mac. After your administrator approves access, return to the bridge and use the button named in the instructions. Viewing and two-way editing have separate permissions.
 
@@ -21,6 +31,14 @@ Open an event in **Outlook (On My Mac)** and click its URL to join the online me
 Apple Calendar copies each event’s Outlook reminder to your Mac and to events mirrored on iPhone. A 15-minute reminder follows the meeting if it moves. Change the reminder or turn it off in Outlook and the next sync updates the existing copies. To receive alerts, allow Calendar notifications on each device.
 
 The calendar icon in the Mac menu bar shows the last successful sync. Use **Sync Now** for an immediate refresh. The bridge checks about once a minute while your Mac is awake and the app is running. It also checks when your Mac wakes or you return to Apple Calendar. A timed-out request retries automatically. If the bridge shows **Open at Login**, click it to enable background sync after restarting your Mac.
+
+## Manage your account
+
+- **Account → Reset Sync** requests a fresh Outlook view while keeping your sign-in, event links and Busy blocks. Most view-only refreshes download just the changes. A new day, recurring series edit or incomplete response can require a full read.
+- **Turn Off Two-Way Editing** keeps availability sharing independent. Resolve unsynced changes first.
+- **Disconnect** stops new writes and removes tracked upcoming Busy blocks, managed iCloud copies and unchanged linked Mac copies. Leave the Mac online until the email field reappears. Sign in again to switch accounts. Only one account is active at a time.
+- If access is lost, **Forget Locally** removes the bridge’s account records and leaves existing calendar entries for manual review. Check the [privacy notice](PRIVACY.txt) before uninstalling.
+- Open **Privacy, terms and updates** to check for releases. You can turn on daily GitHub checks. You choose when to download and install updates.
 
 ## Show personal time as Busy in Outlook
 
@@ -83,7 +101,7 @@ After connecting Outlook, choose **Test My Connection** in the app or its menu-b
 
 With two-way sync enabled, the test briefly creates one five-minute appointment two days in the past. It marks it free, turns off the Outlook reminder and adds no guests. It edits the appointment in each calendar, reads the changes back from the other calendar and checks that both copies are gone. If a connection drops, the bridge remembers the appointment and retries cleanup on the next sync. If someone adds a guest, the bridge asks you to review the appointment.
 
-- **Apple Calendar access was denied.** In the bridge, click **Open Calendar Privacy Settings**, allow full Calendar access for Outlook Calendar Bridge, then click **Enable Calendar Sync** or **Sync Now**.
+- **Apple Calendar access was denied.** In the bridge, click **Open Calendar Privacy Settings**, allow full Calendar access for Calendar Bridge, then click **Enable Calendar Sync** or **Sync Now**.
 - **The bridge asks for an On My Mac calendar.** Open Apple Calendar and choose **File → New Calendar → On My Mac**. Return to the bridge and click **Enable Calendar Sync**.
 - **The bridge shows a successful sync.** Look at the event in your primary Outlook calendar, check that its date falls between 30 days ago and 365 days ahead, and make sure **Outlook (On My Mac)** is checked in the Apple Calendar sidebar.
 
@@ -117,15 +135,19 @@ On macOS, install the Xcode command-line tools and Python with PyInstaller. To b
 python3 -m venv .venv
 .venv/bin/python -m pip install 'PyInstaller==6.22.3'
 BRIDGE_ARCH=universal2 BUILD_PYTHON="$PWD/.venv/bin/python" ./macos/build.sh
-python3 -m unittest -v
+BUILD_PYTHON="$PWD/.venv/bin/python" ./macos/test.sh
 ```
 
-The build creates an app and disk image in `dist/` and checks that the bundled runtime supports the minimum macOS version.
+The build creates an app and disk image in `dist/` and checks that the bundled runtime supports the minimum macOS version. The default `community` build matches the download above. The test script skips the PowerShell fixtures unless the bridge's Microsoft tools are installed or you set `BRIDGE_PWSH` and `BRIDGE_GRAPH_MODULE` to their paths.
+
+Developers testing a separate Microsoft Entra registration can use `BRIDGE_EDITION=registered` and set `BRIDGE_CLIENT_ID` to the public application ID. Configure an iOS/macOS public client for work or school accounts with bundle ID `local.outlook-calendar-bridge.app` and redirect URI `msauth.local.outlook-calendar-bridge.app://auth`. It uses delegated calendar permissions and `offline_access` for refresh. Never embed a client secret. This optional sign-in path needs testing with your own registration.
 
 A fresh launch with the `--test-connection` argument opens the same check available in the menu bar. Its local result records the completion time and a status for each step. The result contains no calendar contents.
 
 To distribute an Apple-notarized build, install a **Developer ID Application** certificate and its private key in your signing Mac’s keychain. Apple displays the certificate holder’s name to users. Store your Apple notary credentials in a local `notarytool` keychain profile. Set `DEVELOPER_ID` to the signing identity and `NOTARY_PROFILE` to that profile name when running the build command above. The build submits the app and disk image to Apple, staples the accepted tickets, and checks both with Gatekeeper. [Apple’s Developer ID guide](https://developer.apple.com/support/developer-id/) · [Apple’s notarization guide](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
 
-The bridge is MIT-licensed. The installer includes the runtime notices. The time zone mapping comes from Unicode CLDR 48. [MIT license](LICENSE) · [Runtime notices](macos/THIRD-PARTY-NOTICES.txt) · [Unicode license](UNICODE-LICENSE.txt)
+The optional `commercial` build configuration adds signed Sparkle updates to a registered build. It requires the signing and notarization setup above, the public HTTPS appcast URL in `BRIDGE_UPDATE_FEED` and the Sparkle Ed25519 public key in `BRIDGE_UPDATE_PUBLIC_KEY`. It stages the update locally in `dist/updates/`. Test signing and upgrading separately before distributing your own build.
+
+Calendar Bridge is MIT-licensed. Keep the included notices. The installer includes the runtime notices. The time zone mapping comes from Unicode CLDR 48. [MIT license](LICENSE) · [Runtime notices](macos/THIRD-PARTY-NOTICES.txt) · [Unicode license](UNICODE-LICENSE.txt)
 
 </details>

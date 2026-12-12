@@ -2,7 +2,7 @@ param([Parameter(Mandatory)][string] $ModulePath)
 
 $ErrorActionPreference = 'Stop'
 $fixture = @{ Calls = [System.Collections.Generic.List[string]]::new(); Version = 'W/"v1"'; Organizer = $true
-              Token = [guid]::NewGuid().ToString(); Guests = @() }
+              Token = [guid]::NewGuid().ToString(); Guests = @(); Attached = $false }
 
 function Connect-MgGraph {
     param($TenantId, $LoginHint, $Scopes, $ContextScope, [switch]$NoWelcome)
@@ -33,9 +33,11 @@ function Invoke-MgGraphRequest {
             throw 'Unexpected target calendar.'
         }
         if ($fixture.Availability) {
+            if ($Uri -notmatch 'hasAttachments') { throw 'Missing attachment status.' }
             return [pscustomobject]@{ '@odata.etag' = $fixture.Version; transactionId = $fixture.Token; subject = 'Busy'
                 sensitivity = 'private'; showAs = 'busy'; isReminderOn = $false; isCancelled = $false
-                isOrganizer = $true; type = 'singleInstance'; attendees = $fixture.Guests; bodyPreview = $fixture.Note }
+                isOrganizer = $true; type = 'singleInstance'; attendees = $fixture.Guests; bodyPreview = $fixture.Note
+                hasAttachments = $fixture.Attached }
         }
         return [pscustomobject]@{ '@odata.etag' = $fixture.Version; isCancelled = $false;
             sensitivity = 'normal'; isOrganizer = $fixture.Organizer; type = 'singleInstance'; attendees = $fixture.Guests
@@ -130,6 +132,13 @@ try {
     $fixture.Guests = @()
     $fixture.Note = 'An Outlook edit'
     Test-Operation ($slot + @{op='ensure';id='id'}) $false
+    $fixture.Note = ''
+    foreach ($attached in @($true, $null)) {
+        $fixture.Attached = $attached
+        Test-Operation @{op='delete';key=$fixture.Token;id='id'} $false
+        Test-Operation ($slot + @{op='ensure';id='id'}) $false
+        if (-not (Get-Content -Raw $outfile | ConvertFrom-Json)[0].protected) { throw 'Expected a protected appointment.' }
+    }
     if ($fixture.Calls.Count -ne 9) { throw 'A protected Busy appointment was changed.' }
     Write-Output 'Verified calendar writes, private times-only payloads, Busy block ownership and guest protection.'
 } finally {

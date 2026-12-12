@@ -9,6 +9,7 @@ param(
     [switch] $Availability,
     [switch] $IncludeMirror,
     [switch] $IncludeTransactions,
+    [string] $DeltaFile,
     [string] $ChangesFile
 )
 
@@ -43,12 +44,13 @@ function Invoke-BusyChange($change) {
     } else {
         if (-not $change.id) { throw 'Missing Busy block identifier.' }
         $uri += '/' + [Uri]::EscapeDataString($change.id)
-        $fields = '?$select=id,transactionId,changeKey,subject,sensitivity,showAs,isReminderOn,isCancelled,isOrganizer,type,attendees,bodyPreview,location'
+        $fields = '?$select=id,transactionId,changeKey,subject,sensitivity,showAs,isReminderOn,isCancelled,isOrganizer,type,attendees,bodyPreview,location,hasAttachments'
         $current = Invoke-MgGraphRequest -Method GET -Uri ($uri + $fields) @params
         if ($current.transactionId -cne $token -or $current.subject -cne 'Busy' -or $current.sensitivity -ne 'private' -or
             $current.showAs -ne 'busy' -or $current.isReminderOn -ne $false -or $current.isCancelled -ne $false -or
             $current.isOrganizer -ne $true -or $current.type -ne 'singleInstance' -or $null -eq $current.attendees -or
-            $current.attendees.Count -ne 0 -or $current.bodyPreview -or $current.location.displayName) {
+            $current.attendees.Count -ne 0 -or $current.bodyPreview -or $current.location.displayName -or
+            $current.hasAttachments -ne $false) {
             return @{ protected = $true }
         }
         $version = $current.'@odata.etag'
@@ -151,7 +153,57 @@ try {
         throw 'The primary Outlook calendar does not match this account.'
     }
     $result = [System.Collections.Generic.List[object]]::new()
-    if ($ChangesFile) {
+    if ($DeltaFile) {
+        if ($ChangesFile -or $WriteAccess) { throw 'Invalid read mode.' }
+        $request = Get-Content -Raw -LiteralPath $DeltaFile | ConvertFrom-Json -DateKind String
+        $uri = $request.cursor
+        $reset = !$uri
+        if (!$uri) {
+            $a = [Uri]::EscapeDataString($Start)
+            $b = [Uri]::EscapeDataString($End)
+            $uri = "$graph/me/calendarView/delta?startDateTime=$a&endDateTime=$b"
+        }
+        $headers.Prefer += ', odata.maxpagesize=1000'
+        $headers['Accept-Encoding'] = 'gzip'
+        $visited = [System.Collections.Generic.HashSet[string]]::new()
+        $fields = 'id,subject,start,end,isAllDay,isCancelled,location,sensitivity,showAs,originalStartTimeZone,originalEndTimeZone,webLink,onlineMeeting,isReminderOn,reminderMinutesBeforeStart,iCalUId,type,isOrganizer,transactionId'.Split(',')
+        try {
+            do {
+                $parsed = [Uri] $uri
+                if ($parsed.Scheme -ne 'https' -or $parsed.Authority -ne 'graph.microsoft.com' -or $parsed.UserInfo -or
+                    $parsed.AbsolutePath -ine '/v1.0/me/calendarView/delta' -or -not $parsed.Query -or
+                    -not $visited.Add($uri) -or $visited.Count -gt 200) { throw 'Invalid calendar changes link.' }
+                $page = Invoke-MgGraphRequest -Method GET -Uri $uri -Headers $headers -OutputType PSObject
+                if ($null -eq $page.value) { throw 'Incomplete calendar changes.' }
+                if (!$reset) {
+                    foreach ($event in $page.value) {
+                        if ($event.'@removed') {
+                            $result.Add(@{id = $event.id; '@removed' = $true})
+                        } elseif ($event.type -eq 'singleInstance') {
+                            $item = @{}
+                            foreach ($field in $fields) {
+                                if ($event.PSObject.Properties[$field]) { $item[$field] = $event.$field }
+                            }
+                            $result.Add($item)
+                        } else {
+                            # Sparse occurrences do not carry the title, link or alert.
+                            $reset = $true
+                            $result.Clear()
+                            break
+                        }
+                    }
+                }
+                $uri = $page.'@odata.nextLink'
+            } while ($uri)
+            $delta = @{cursor = $page.'@odata.deltaLink'; reset = $reset; rows = $result.ToArray()}
+        } catch {
+            $status = [int]($_.Exception.Response.StatusCode ?? $_.Exception.ResponseStatusCode)
+            if ($status -notin @(400,403,404,410,501)) { throw }
+            $delta = @{reset = $true; rows = @()}
+        }
+        ConvertTo-Json -InputObject $delta -Depth 10 -Compress | Set-Content -LiteralPath $OutputFile -Encoding utf8NoBOM
+        exit 0
+    } elseif ($ChangesFile) {
         if (-not ($WriteAccess -or $Availability)) { throw 'Calendar write consent is required.' }
         $stage = 'Calendar write'
         $changes = Get-Content -Raw -LiteralPath $ChangesFile | ConvertFrom-Json -AsHashtable -NoEnumerate -DateKind String
@@ -173,7 +225,8 @@ try {
         } elseif ($Availability) {
             $fields = 'id,iCalUId,subject,start,end,isAllDay,originalStartTimeZone,originalEndTimeZone,isCancelled,showAs,sensitivity,type,isOrganizer,isReminderOn,transactionId'
         } elseif ($WriteAccess) { $fields += ',changeKey,type,isOrganizer,attendees,responseStatus,transactionId' }
-        elseif ($IncludeTransactions) { $fields += ',transactionId' }
+        elseif ($IncludeTransactions) { $fields += ',transactionId,type' }
+        else { $fields += ',type' }
         $startQuery = [Uri]::EscapeDataString($Start)
         $endQuery = [Uri]::EscapeDataString($End)
         $headers['Accept-Encoding'] = 'gzip'
