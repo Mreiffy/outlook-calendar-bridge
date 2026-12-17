@@ -19,6 +19,10 @@ receives private Busy appointments with the times and reminders off.
 This works with regular two-way editing turned off. Leave the app open
 while Outlook confirms your blocks. You can check the count in the menu bar.
 
+To keep holidays and other all-day events from blocking whole days,
+turn off Include all-day events and click Save. This also excludes
+all-day vacations. Timed events marked Free still block time.
+
 First, open Calendar on your iPhone and look for a work meeting by name.
 If your work calendar already shows it, leave the iCloud copy Off.
 If you need a copy, choose iPhone Calendar in the Mac app, select

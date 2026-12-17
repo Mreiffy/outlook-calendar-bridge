@@ -14,8 +14,9 @@ Close the window to keep syncing. Quitting the app stops sync.
 
 To protect personal time, open Outlook Availability. Try Choose calendars
 with one calendar first. Check the result in Outlook Scheduling Assistant.
-The bridge creates private Busy blocks for occupied time. All calendars
-also includes subscriptions, all-day events and events marked Free.
+All calendars includes subscriptions. Timed events marked Free still
+block time. To skip holidays and all-day vacations, turn off Include
+all-day events and click Save.
 
 If your phone already displays your work calendar, leave Copy to iCloud
 off. Use one copy per device. Keep your Mac awake to sync changes.

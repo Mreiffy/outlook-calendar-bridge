@@ -26,6 +26,32 @@ def capture(*events):
 
 
 class AvailabilityTests(unittest.TestCase):
+    def test_existing_availability_keeps_all_day_until_explicitly_disabled(self):
+        self.assertFalse(bridge.busy_selection(a.OFF)["includeAllDay"])
+        for mode, ids in [("all", []), ("selected", ["one"])]:
+            legacy = {"mode": mode, "calendars": ids}
+            self.assertEqual(bridge.busy_selection(legacy), dict(legacy, includeAllDay=True))
+            self.assertNotIn("includeAllDay", legacy)
+            timed = dict(legacy, includeAllDay=False)
+            self.assertEqual(bridge.busy_selection(timed), timed)
+            with self.assertRaises(bridge.BridgeError):
+                bridge.busy_selection(dict(legacy, includeAllDay="false"))
+
+    def test_timed_only_replaces_owned_weekend_with_uncovered_hours(self):
+        weekend, edited = str(uuid4()), str(uuid4())
+        holds = {weekend: {"start": a.DAY, "end": 3*a.DAY, "id": "weekend"},
+                 edited: {"start": 4*a.DAY, "end": 5*a.DAY, "id": "edited"}}
+        rows = [outlook(a.DAY, 3*a.DAY, token=weekend, id="weekend", manageable=True),
+                outlook(4*a.DAY, 5*a.DAY, token=edited, id="edited"),
+                outlook(2*a.DAY, 2*a.DAY+600)]
+        # Apple excluded the all-day event, leaving a timed overnight appointment.
+        data = {"start": 0, "end": 6*a.DAY, "events": [local(2*a.DAY-3600, 2*a.DAY+600)]}
+        changes, status = a.plan(data, rows, holds, 1)
+        self.assertEqual([c["op"] for c in changes], ["create", "delete"])
+        self.assertEqual((changes[0]["start"], changes[0]["end"]), ("1970-01-02T23:00:00", "1970-01-03T00:00:00"))
+        self.assertEqual(changes[1], {"op": "delete", "key": weekend, "id": "weekend"})
+        self.assertEqual(status["protected"], 1)
+
     def test_calendar_temporarily_missing_defers_removal_and_off_is_immediate(self):
         create = {"op": "create"}
         changes = [create, {"op": "delete"}]
@@ -227,10 +253,12 @@ class AvailabilityTests(unittest.TestCase):
             now = int(datetime.now(timezone.utc).timestamp())
             ticket = str(uuid4())
             with patch.multiple(bridge, STATE=state, CONFIG=cfg), patch.object(bridge, "graph_events", return_value=[]) as graph:
-                bridge.set_busy_sources(SimpleNamespace(mode="all", owner=owner, calendar=[], cached=True))
+                args = SimpleNamespace(mode="all", owner=owner, calendar=[], cached=True, include_all_day=False)
+                bridge.set_busy_sources(args)
                 self.assertEqual(graph.call_args.kwargs, {"changes": [], "availability_only": True})
                 self.assertFalse(bridge.config().get("two_way"))
                 selected = bridge.config()["busySelection"]
+                self.assertEqual(selected, {"mode": "all", "calendars": [], "includeAllDay": False})
                 data = {"accountKey": owner, "selection": selected, "start": now-100, "end": now+500,
                         "capturedAt": now, "zone": "UTC", "events": [local(now+10, now+60)]}
                 bridge.write_json(state / f"busy-capture-{ticket}.json", data)
@@ -243,7 +271,15 @@ class AvailabilityTests(unittest.TestCase):
                 graph.side_effect = graph_call
                 self.assertEqual(bridge.sync_busy(ticket)["blocks"], 1)
                 self.assertIn("saved", [h["id"] for h in bridge.busy_ledger(settings)["holds"].values()])
-                bridge.set_busy_sources(SimpleNamespace(mode="off", owner=owner, calendar=[], cached=True))
+                args.include_all_day = True
+                bridge.set_busy_sources(args)
+                self.assertTrue(bridge.config()["busySelection"]["includeAllDay"])
+                graph.reset_mock()
+                with self.assertRaises(bridge.BridgeError): bridge.sync_busy(ticket)
+                graph.assert_not_called()
+                args.mode = "off"
+                bridge.set_busy_sources(args)
+                self.assertFalse(bridge.config()["busySelection"]["includeAllDay"])
                 graph.reset_mock()
                 with self.assertRaises(bridge.BridgeError): bridge.sync_busy(ticket)
                 graph.assert_not_called()
