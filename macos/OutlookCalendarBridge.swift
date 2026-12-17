@@ -380,7 +380,7 @@ private final class BridgeModel: ObservableObject {
             updatePhone(choosing: .busy)
         }
         if arguments.contains("--enable-busy-all"), connected {
-            await setBusy(BusySelection(mode: .all))
+            await setBusy(BusySelection(mode: .all, includeAllDay: busySelection.includeAllDay))
         }
     }
 
@@ -504,9 +504,7 @@ private final class BridgeModel: ObservableObject {
         defer { notice = nil; requestedApproval = nil }
         do {
             if selection.mode != .off { try await mirror.requestAccess() }
-            var args = ["set-busy-sources", "--owner", accountKey, "--mode", selection.mode.rawValue]
-            for id in selection.calendars.sorted() { args += ["--calendar", id] }
-            _ = try await process.output(args)
+            _ = try await process.output(selection.saveArguments(owner: accountKey))
             if selection.mode != .off { authorized(.availability) }
             if selection.mode == .off && requiredApproval == .availability { clearApproval() }
             try await loadAccount()
@@ -1196,6 +1194,7 @@ private struct BusySettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var mode: BusyMode
     @State private var ids: Set<String>
+    @State private var includeAllDay: Bool
     @State private var choices = [BusyCalendarChoice]()
     @State private var selectionError: String?
     @State private var missingChoices = false
@@ -1204,6 +1203,7 @@ private struct BusySettingsView: View {
         self.model = model
         _mode = State(initialValue: model.busySelection.mode)
         _ids = State(initialValue: Set(model.busySelection.calendars))
+        _includeAllDay = State(initialValue: model.busySelection.includeAllDay)
     }
 
     var body: some View {
@@ -1225,13 +1225,17 @@ private struct BusySettingsView: View {
                 }.frame(height: 170)
             }
             if mode != .off {
-                Text("Includes all-day events and events marked Free for the next year. The bridge skips existing Outlook meetings and blocks only uncovered time.").font(.callout)
+                VStack(alignment: .leading, spacing: 5) {
+                    Toggle("Include all-day events", isOn: $includeAllDay)
+                    Text(allDayHint).font(.callout).foregroundStyle(.secondary)
+                }
+                Text("Timed events, even those marked Free, block time for the next year. The bridge skips time already booked in Outlook.").font(.callout)
             } else if model.busySelection.mode != .off {
                 Text("Saving Off removes the bridge’s upcoming Busy blocks from Outlook.").font(.callout)
             }
             if let message = (mode == .off ? nil : selectionError) ?? model.busyError {
                 Label(message, systemImage: "exclamationmark.circle").font(.callout)
-            } else if mode == model.busySelection.mode, let status = model.busyStatus {
+            } else if !changed, let status = model.busyStatus {
                 Label(status.message, systemImage: status.complete ? "checkmark.circle" : status.needsAttention ? "exclamationmark.circle" : "clock")
                     .font(.callout)
             }
@@ -1243,7 +1247,7 @@ private struct BusySettingsView: View {
                 Button(changed ? "Cancel" : "Done") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
                 Button(!changed && model.busyNeedsAttention ? "Try Again" : "Save") {
-                    let selection = BusySelection(mode: mode, calendars: mode == .selected ? Array(ids).sorted() : [])
+                    let selection = draft
                     Task {
                         await model.setBusy(selection)
                         if model.busyError == nil && model.busySelection == selection { missingChoices = false }
@@ -1260,6 +1264,7 @@ private struct BusySettingsView: View {
             guard connected else { return }
             mode = model.busySelection.mode
             ids = Set(model.busySelection.calendars)
+            includeAllDay = model.busySelection.includeAllDay
             do {
                 choices = try model.busyChoices()
                 let available = Set(choices.map(\.id))
@@ -1269,9 +1274,20 @@ private struct BusySettingsView: View {
         }
     }
 
-    private var changed: Bool {
-        mode != model.busySelection.mode || (mode == .selected && ids != Set(model.busySelection.calendars))
+    private var allDayHint: String {
+        if includeAllDay { return "All-day events like holidays can block entire days in Outlook." }
+        if model.busySelection.includeAllDay {
+            return "Saving removes upcoming Busy time created only by all-day events."
+        }
+        return "All-day events like holidays won’t block time in Outlook."
     }
+
+    private var draft: BusySelection {
+        BusySelection(mode: mode, calendars: mode == .selected ? ids.sorted() : [],
+                      includeAllDay: mode != .off && includeAllDay)
+    }
+
+    private var changed: Bool { draft != model.busySelection }
 }
 
 private struct PhoneSettingsView: View {

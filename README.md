@@ -52,7 +52,11 @@ In the Mac app, open **Outlook Availability…**, choose **All calendars** or **
 
 For the year ahead, the bridge reserves each occupied stretch as a private appointment called **Busy** on your primary Outlook calendar. Coworkers checking Scheduling Assistant see the reserved time. Each appointment contains the start and end times, with reminders off. Personal titles, invitees, notes, links, locations and calendar names stay out of Outlook.
 
-**All calendars** includes new calendars, subscriptions, all-day events and events marked Free in Apple Calendar. Overlapping Apple events share one block. The bridge skips its own calendar copies, recognizes existing Outlook meetings, and fills only time that Outlook does not already show as Busy or Out of Office. Moves and cancellations update availability on the next sync while the Mac is awake and the bridge is running. Choose **Off → Save** to remove its upcoming blocks. Outlook appointments you repurpose or invite people to are left for you to review.
+**Seeing long Busy blocks?** In **Outlook Availability…**, turn off **Include all-day events** and click **Save**. Leave the bridge running while it removes upcoming Busy time that came only from all-day entries. Overlapping timed appointments stay covered. This also excludes all-day vacations. The switch is off for new setups. If you already share availability, it stays on until you change it.
+
+The switch works with both calendar choices. It uses Apple Calendar’s **all-day** setting, so timed events still count even if they last overnight or are marked Free. **All calendars** includes new calendars and subscriptions. To skip a particular calendar, use **Choose calendars**.
+
+Overlapping Apple events share one block. The bridge skips its own calendar copies, recognizes existing Outlook meetings, and fills only time that Outlook does not already show as Busy or Out of Office. Moves and cancellations update availability on the next sync while the Mac is awake and the bridge is running. Choose **Off → Save** to remove its upcoming blocks. Outlook appointments you repurpose or invite people to are left for you to review.
 
 The app and menu bar show how many Busy blocks Outlook has verified. The first sync can take several minutes for a large calendar. Leave the app running while it works. If an Apple calendar disappears during a refresh, the bridge checks again before removing its blocks. If a calendar you chose is unavailable, reconnect it or save a new selection in **Outlook Availability…**.
 
