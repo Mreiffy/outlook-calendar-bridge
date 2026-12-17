@@ -16,6 +16,19 @@ enum BusyMode: String, Codable, CaseIterable {
 struct BusySelection: Codable, Equatable {
     var mode: BusyMode = .off
     var calendars: [String] = []
+    var includeAllDay = false
+
+    func includes(_ event: EKEvent) -> Bool {
+        mode != .off && (includeAllDay || !event.isAllDay) &&
+            event.status != .canceled && event.url?.scheme != "x-outlook-calendar-bridge"
+    }
+
+    func saveArguments(owner: String) -> [String] {
+        var args = ["set-busy-sources", "--owner", owner, "--mode", mode.rawValue]
+        if includeAllDay && mode != .off { args.append("--include-all-day") }
+        for id in calendars.sorted() { args += ["--calendar", id] }
+        return args
+    }
 }
 
 struct BusyCalendarChoice: Identifiable {
@@ -113,7 +126,7 @@ extension CalendarMirror {
             calendars = chosen.compactMap { fingerprint($0.calendarIdentifier) }.sorted()
             let predicate = store.predicateForEvents(withStart: today, end: until, calendars: chosen)
             for event in store.events(matching: predicate) {
-                guard event.status != .canceled, event.url?.scheme != "x-outlook-calendar-bridge",
+                guard selection.includes(event),
                       let start = event.startDate, let end = event.endDate, end > now, end > start,
                       let calendar = event.calendar else { continue }
                 let name = (event.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

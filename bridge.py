@@ -320,6 +320,14 @@ def busy_ledger(settings):
     return ledger
 
 
+def busy_selection(selection):
+    # Older active setups shared every event. Keep that behavior until the user saves a change.
+    include = selection.get("includeAllDay", selection["mode"] != "off")
+    if not isinstance(include, bool):
+        raise BridgeError("Check the all-day setting in Outlook Availability.")
+    return {**selection, "includeAllDay": include}
+
+
 def set_busy_sources(args):
     with (STATE / "sync.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -333,7 +341,8 @@ def set_busy_sources(args):
             now = timestamp()
             # Verify delegated write consent and mailbox ownership without enabling ordinary two-way edits.
             graph_events(settings, not args.cached, now, now, changes=[], availability_only=True)
-        settings["busySelection"] = {"mode": args.mode, "calendars": ids}
+        settings["busySelection"] = {"mode": args.mode, "calendars": ids,
+                                     "includeAllDay": args.mode != "off" and args.include_all_day}
         write_json(CONFIG, settings)
 
 
@@ -399,8 +408,8 @@ def sync_busy(ticket, refresh=False):
         settings = config()
         owner = account_key(settings)
         capture = read_json(STATE / f"busy-capture-{ticket}.json")
-        selection = settings.get("busySelection", availability.OFF)
-        if (capture["accountKey"] != owner or capture["selection"] != selection
+        selection = busy_selection(settings.get("busySelection", availability.OFF))
+        if (capture["accountKey"] != owner or busy_selection(capture["selection"]) != selection
                 or selection["mode"] == "off" and capture["events"]):
             raise BridgeError("The availability selection changed. Refresh it before syncing.")
         now = capture_time(capture)
@@ -758,6 +767,7 @@ def main():
     busy.add_argument("--owner", required=True)
     busy.add_argument("--mode", required=True, choices=("off", "all", "selected"))
     busy.add_argument("--calendar", action="append", default=[])
+    busy.add_argument("--include-all-day", action="store_true", help="Also reserve time for all-day Apple events.")
     busy.add_argument("--cached", action="store_true")
     publish = commands.add_parser("sync-busy")
     publish.add_argument("--ticket", required=True)
@@ -792,7 +802,7 @@ def main():
             settings = config()
             status.update(account=settings["account"], accountKey=account_key(settings),
                           twoWay=bool(settings.get("two_way")), disconnecting=bool(settings.get("disconnecting")))
-            status["busySelection"] = settings.get("busySelection", availability.OFF)
+            status["busySelection"] = busy_selection(settings.get("busySelection", availability.OFF))
             now = time.time()
             status["busyCleanup"] = any(not h.get("retired") and h["end"] > now
                                         for h in busy_ledger(settings)["holds"].values())

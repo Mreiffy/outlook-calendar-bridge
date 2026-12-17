@@ -3,7 +3,7 @@ December 12, 2026
 
 Use the preview with accounts and data you are authorized to manage. You need your own valid access to macOS and Microsoft 365. iCloud is optional. Your organization may restrict sign-in, data duplication or calendar publishing. Respect those controls.
 
-Review the calendars you select before enabling availability. All calendars includes subscriptions, all-day events and items marked Free. These can reserve unexpectedly large parts of your work calendar. If another device displays both calendars, copies can appear side by side.
+Review the calendars you select before enabling availability. All calendars includes subscriptions. Timed events marked Free still reserve time. With Include all-day events on, holidays and vacations can reserve entire days. If another device displays both calendars, copies can appear side by side.
 
 Calendar changes can be delayed by sleep, network outages, permission changes and service limits. Check critical appointments in the original calendar. No software can guarantee that other people will avoid scheduling over your private time.
 
