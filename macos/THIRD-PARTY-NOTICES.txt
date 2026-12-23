@@ -1,4 +1,4 @@
-Third-party notices for Outlook Calendar Bridge
+Third-party notices for Syncalo
 
 CPython
 -------

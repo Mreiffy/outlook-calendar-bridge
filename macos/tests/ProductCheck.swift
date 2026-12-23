@@ -12,7 +12,7 @@ struct ProductCheck {
         precondition(MicrosoftApp.reply(callback, state: "different") == nil)
         let duplicate = URL(string: callback.absoluteString + "&state=unit")!
         precondition(MicrosoftApp.reply(duplicate, state: "unit") == nil)
-        let preview = CommunityRelease.Asset(name: "Calendar-Bridge.dmg", state: "uploaded")
+        let preview = CommunityRelease.Asset(name: "Syncalo.dmg", state: "uploaded")
         let releases = [CommunityRelease(tag_name: "v0.9.0", draft: false, assets: [preview]),
                         CommunityRelease(tag_name: "v0.10.0", draft: false, assets: [preview]),
                         CommunityRelease(tag_name: "v8.1.1", draft: true, assets: [preview]),

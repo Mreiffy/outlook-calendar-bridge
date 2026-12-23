@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 import availability as a
 import bridge
 import direct_graph
+import two_way
 from test_availability import capture, local, outlook
 
 
@@ -227,6 +228,22 @@ class MacContract(unittest.TestCase):
         script = (root / "build.sh").read_text()
         for source in root.glob("*.swift"):
             self.assertIn(f"/macos/{source.name}", script)
+
+
+class Renaming(unittest.TestCase):
+    def test_an_upgraded_mac_keeps_its_records_folder(self):
+        with tempfile.TemporaryDirectory() as root:
+            library = Path(root)
+            self.assertEqual(bridge.support_folder(library).name, "Syncalo")
+            (library / "Outlook Calendar Bridge").mkdir()
+            self.assertEqual(bridge.support_folder(library).name, "Outlook Calendar Bridge")
+            (library / "Syncalo").mkdir()
+            self.assertEqual(bridge.support_folder(library).name, "Syncalo")
+
+    def test_identifiers_already_in_calendars_never_change(self):
+        # Calendar Bridge 0.8.0 wrote these values. A new one would strand or duplicate its events.
+        self.assertEqual(a.mark("owner", b"seed").hex(), "90344188699a")
+        self.assertEqual(two_way.transaction("calendar", "event"), "0f6228a2-958e-5fcb-8745-0bc7fb4062d9")
 
 
 class Damage(unittest.TestCase):

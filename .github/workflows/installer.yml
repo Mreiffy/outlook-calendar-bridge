@@ -27,23 +27,27 @@ jobs:
           BUILD_PYTHON="$RUNNER_TEMP/venv/bin/python" ./macos/test.sh
       - name: Verify the disk image
         run: |
-          mv dist/Calendar-Bridge-universal2.dmg dist/Calendar-Bridge.dmg
+          mv dist/Syncalo-universal2.dmg dist/Syncalo.dmg
           mount="$RUNNER_TEMP/image"
-          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mount" dist/Calendar-Bridge.dmg
-          app="$mount/Calendar Bridge.app"
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mount" dist/Syncalo.dmg
+          app="$mount/Syncalo.app"
           codesign --verify --deep --strict "$app"
-          for binary in MacOS/OutlookCalendarBridge Helpers/bridge-helper; do
+          for binary in MacOS/Syncalo Helpers/bridge-helper; do
             lipo "$app/Contents/$binary" -verify_arch arm64 x86_64
           done
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"
           HOME="$RUNNER_TEMP" "$app/Contents/Helpers/bridge-helper" status
           ls "$mount"
           hdiutil detach -quiet "$mount"
-          shasum -a 256 dist/Calendar-Bridge.dmg | tee dist/SHA256.txt
+          shasum -a 256 dist/Syncalo.dmg | tee dist/SHA256.txt
+          # Calendar Bridge 0.8.0 and earlier look for this name when they check for updates.
+          # Attach both files to each release while anyone still runs those versions.
+          cp dist/Syncalo.dmg dist/Calendar-Bridge.dmg
       - uses: actions/upload-artifact@v5
         with:
-          name: Calendar-Bridge
+          name: Syncalo
           path: |
+            dist/Syncalo.dmg
             dist/Calendar-Bridge.dmg
             dist/SHA256.txt
           if-no-files-found: error

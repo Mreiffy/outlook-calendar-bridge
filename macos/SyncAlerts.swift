@@ -3,7 +3,7 @@ import Foundation
 import SwiftUI
 import UserNotifications
 
-/// Decides when silence would mislead someone who relies on the bridge.
+/// Decides when silence would mislead someone who relies on Syncalo.
 struct SyncHealth {
     static let patience: TimeInterval = 2 * 3600
     static let day: TimeInterval = 24 * 3600
@@ -60,6 +60,9 @@ final class SyncAlerts: NSObject, ObservableObject, UNUserNotificationCenterDele
 
     var lastAlert: Date? { UserDefaults.standard.object(forKey: alertKey) as? Date }
 
+    /// Settings from Calendar Bridge can arrive after this object exists.
+    func reload() { enabled = UserDefaults.standard.bool(forKey: preference) }
+
     func start() {
         UNUserNotificationCenter.current().delegate = self
         if enabled { Task { await askPermission() } }
@@ -102,7 +105,7 @@ final class SyncAlerts: NSObject, ObservableObject, UNUserNotificationCenterDele
         }
         if news.count > 3 {
             post(id: "overlaps", title: "Work booked over personal time",
-                 body: "\(news.count) work meetings now overlap your personal calendar. Open Calendar Bridge to review them.")
+                 body: "\(news.count) work meetings now overlap your personal calendar. Open Syncalo to review them.")
         } else {
             for overlap in news { post(id: overlap.id, title: "Work booked over personal time", body: overlap.sentence) }
         }
@@ -127,7 +130,7 @@ final class SyncAlerts: NSObject, ObservableObject, UNUserNotificationCenterDele
         Task { try? await UNUserNotificationCenter.current().add(request) }
     }
 
-    // Reply on the calling queue. The bridge's window can be in front when an alert arrives.
+    // Reply on the calling queue. Syncalo's window can be in front when an alert arrives.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.banner, .sound])
@@ -139,7 +142,7 @@ struct SyncAlertsControl: View {
 
     private var caption: String {
         if alerts.enabled && alerts.asking { return "Choose Allow when macOS asks about notifications." }
-        if alerts.blocked { return "Allow notifications for Calendar Bridge in System Settings to receive alerts." }
+        if alerts.blocked { return "Allow notifications for Syncalo in System Settings to receive alerts." }
         return "Get a notification if sync stops, or if a work meeting lands on personal time."
     }
 

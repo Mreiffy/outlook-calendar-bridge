@@ -88,7 +88,7 @@ enum CalendarMirrorError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .accessRequired:
-            return "Allow Calendar Bridge access in System Settings under Privacy & Security → Calendars, then try again."
+            return "Allow Syncalo access in System Settings under Privacy & Security → Calendars, then try again."
         case .linkedCalendarUnavailable:
             return "The linked On My Mac calendar is unavailable. Open Apple Calendar and check that it is still present."
         case .localSourceUnavailable:
@@ -116,10 +116,10 @@ final class CalendarMirror {
     let store = EKEventStore()
     // Names for the overlap list. They stay in memory and are never written to disk or sent.
     var personalTitles = [String: String]()
-    private let bindingKey = "outlookLocalCalendar"
+    nonisolated static let bindingKey = "outlookLocalCalendar"
 
     var binding: Binding? {
-        UserDefaults.standard.data(forKey: bindingKey)
+        UserDefaults.standard.data(forKey: Self.bindingKey)
             .flatMap { try? JSONDecoder().decode(Binding.self, from: $0) }
     }
 
@@ -151,10 +151,7 @@ final class CalendarMirror {
     }
 
     func latestSnapshot() throws -> OutlookSnapshot {
-        let support = try FileManager.default.url(
-            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false
-        )
-        let file = support.appendingPathComponent("Outlook Calendar Bridge/state/events.json")
+        let file = try dataURL("events.json")
         do {
             return try JSONDecoder().decode(OutlookSnapshot.self, from: Data(contentsOf: file))
         } catch {
@@ -297,7 +294,7 @@ final class CalendarMirror {
     }
 
     func saveBinding(_ value: Binding) throws {
-        UserDefaults.standard.set(try JSONEncoder().encode(value), forKey: bindingKey)
+        UserDefaults.standard.set(try JSONEncoder().encode(value), forKey: Self.bindingKey)
     }
 
     // Disconnect is narrower than deleting a calendar. A user can put unrelated
@@ -335,7 +332,7 @@ final class CalendarMirror {
     }
 
     func forgetBinding() {
-        UserDefaults.standard.removeObject(forKey: bindingKey)
+        UserDefaults.standard.removeObject(forKey: Self.bindingKey)
         store.reset()
     }
 

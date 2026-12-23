@@ -45,7 +45,9 @@ struct PhoneCalendarState: Codable {
     var pairing: PhonePairing?
     var previous: [PreviousPhoneDestination]?
 
-    var setupName: String { "Outlook Bridge " + namespace.uuidString.prefix(6) }
+    var setupName: String { "Syncalo " + namespace.uuidString.prefix(6) }
+    // Someone can create the calendar under the earlier name and finish setup after updating.
+    var setupNames: Set<String> { [setupName, "Outlook Bridge " + namespace.uuidString.prefix(6)] }
     var awaitingDevice: Bool { mode != .off && deviceConfirmedAt == nil }
     var awaitingMacView: Bool {
         guard mode != .off, deviceConfirmedAt != nil, let calendarID else { return false }
@@ -66,9 +68,7 @@ func phoneProblem(_ message: String) -> ConnectionCheckError { ConnectionCheckEr
 @MainActor
 extension CalendarMirror {
     private func phoneStateURL() throws -> URL {
-        let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                                appropriateFor: nil, create: false)
-        return support.appendingPathComponent("Outlook Calendar Bridge/state/iphone-calendar.json")
+        try dataURL("iphone-calendar.json")
     }
 
     func phoneState() throws -> PhoneCalendarState? {
@@ -103,7 +103,7 @@ extension CalendarMirror {
         if mode == nil, try phoneState() == nil { return nil }
         let lockURL = try phoneStateURL().deletingLastPathComponent().appendingPathComponent("iphone-calendar.lock")
         let fd = open(lockURL.path, O_RDWR | O_CREAT, S_IRUSR | S_IWUSR)
-        guard fd >= 0 else { throw phoneProblem("The bridge could not save iPhone settings on this Mac.") }
+        guard fd >= 0 else { throw phoneProblem("Syncalo could not save iPhone settings on this Mac.") }
         defer { close(fd) }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw phoneProblem("Another sync is finishing. Try again in a moment.") }
 
@@ -258,7 +258,7 @@ extension CalendarMirror {
                 throw phoneProblem("The previous test is still visible in Apple Calendar. Its cleanup can be retried.")
             }
             guard try phoneItems(in: check, state: prior, windows: windows).isEmpty else {
-                throw phoneProblem("The previous calendar still contains bridge copies. Check its iCloud access and try again.")
+                throw phoneProblem("The previous calendar still contains Syncalo copies. Check its iCloud access and try again.")
             }
             state.previous?.removeFirst()
             try savePhoneState(state)
@@ -277,14 +277,14 @@ extension CalendarMirror {
             if found[id] == nil, let saved = store.calendarItem(withIdentifier: id) as? EKEvent,
                saved.calendar.calendarIdentifier == calendar.calendarIdentifier { found[id] = saved }
             if let event = found[id], PhoneProjection.key(event.url, namespace: state.namespace) != key {
-                throw phoneProblem("An iPhone copy lost its bridge identifier. Check the Outlook (iPhone) calendar before retrying.")
+                throw phoneProblem("An iPhone copy lost its Syncalo identifier. Check the Outlook (iPhone) calendar before retrying.")
             }
         }
         var managed = [String: [EKEvent]]()
         for event in found.values {
             guard let key = PhoneProjection.key(event.url, namespace: state.namespace) else { continue }
             guard !event.hasAttendees, !event.hasRecurrenceRules, !event.isDetached else {
-                throw phoneProblem("A bridge copy gained guests or a repeat rule. Move that meeting out of Outlook (iPhone), then sync again.")
+                throw phoneProblem("A Syncalo copy gained guests or a repeat rule. Move that meeting out of Outlook (iPhone), then sync again.")
             }
             managed[key, default: []].append(event)
         }

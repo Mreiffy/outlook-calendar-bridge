@@ -106,11 +106,11 @@ struct BusyStatus: Decodable {
     }
 
     var message: String {
-        if protected > 0 { return "Review \(protected) changed Busy \(protected == 1 ? "appointment" : "appointments") in Outlook. The bridge left your edits in place." }
+        if protected > 0 { return "Review \(protected) changed Busy \(protected == 1 ? "appointment" : "appointments") in Outlook. Syncalo left your edits in place." }
         if failed == true { return "Outlook could not save every Busy block. Sync Now will retry." }
-        if slowed == true { return "Microsoft asked the bridge to slow down. Sync continues automatically." }
+        if slowed == true { return "Microsoft asked Syncalo to slow down. Sync continues automatically." }
         if confirmed < blocks { return "Outlook confirmed \(confirmed) of \(blocks) private Busy blocks. Sync continues automatically." }
-        if pending > 0 { return "The bridge is syncing \(pending) remaining \(pending == 1 ? "change" : "changes") to Outlook." }
+        if pending > 0 { return "Syncalo is syncing \(pending) remaining \(pending == 1 ? "change" : "changes") to Outlook." }
         if blocks == 0 { return "Your Outlook availability is up to date." }
         return "Outlook confirmed \(confirmed) private Busy \(confirmed == 1 ? "block" : "blocks")."
     }

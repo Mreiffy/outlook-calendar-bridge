@@ -22,6 +22,7 @@ def fingerprint(account, value):
 
 
 def mark(owner, seed):
+    # Receipts in people's calendars depend on this label. It must outlive any product name.
     return hashlib.sha256(b"calendar-bridge-busy\n" + (owner or "").encode() + b"\n" + seed).digest()[:6]
 
 

@@ -62,7 +62,9 @@ struct PhonePairing: Codable {
         self.start = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: now) ?? now
     }
 
-    var title: String { "Bridge check " + token.uuidString.prefix(6) }
+    var title: String { "Syncalo check " + token.uuidString.prefix(6) }
+    // A check sent before the app was renamed can still be waiting on the phone.
+    func isOurs(_ title: String?) -> Bool { title == self.title || title == "Bridge check " + token.uuidString.prefix(6) }
     var marker: URL { URL(string: "x-outlook-calendar-bridge://phone-check/" + token.uuidString)! }
     var end: Date { start.addingTimeInterval(300) }
 
@@ -91,7 +93,7 @@ extension CalendarMirror {
                 throw phoneProblem("Turn on iCloud Calendar for the same Apple Account on this Mac and your iPhone.")
             }
             let candidates = store.calendars(for: .event).filter {
-                $0.title == state.setupName && $0.source?.sourceIdentifier == source.sourceIdentifier
+                state.setupNames.contains($0.title) && $0.source?.sourceIdentifier == source.sourceIdentifier
             }
             guard !candidates.isEmpty else { return }
             guard candidates.count == 1, let candidate = candidates.first, candidate.allowsContentModifications,
@@ -172,7 +174,7 @@ extension CalendarMirror {
     func removePhoneCheck(_ check: PhonePairing) throws {
         let calendar = try phoneDestination(id: check.calendarID, sourceID: check.sourceID)
         if let event = try phoneCheckEvent(check, in: calendar) {
-            guard event.title == check.title || check.isReply(event.title) else {
+            guard check.isOurs(event.title) || check.isReply(event.title) else {
                 throw phoneProblem("The iPhone test appointment was renamed. Review it in Apple Calendar before removing it.")
             }
             try store.remove(event, span: .thisEvent, commit: true)

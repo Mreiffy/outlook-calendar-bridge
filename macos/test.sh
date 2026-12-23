@@ -4,7 +4,8 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap '/bin/rm -rf -- "$work"' EXIT
 "${BUILD_PYTHON:-python3}" -m unittest discover -q
-support="$HOME/Library/Application Support/Outlook Calendar Bridge/tools"
+support="$HOME/Library/Application Support/Syncalo/tools"
+[[ -d "$support" ]] || support="$HOME/Library/Application Support/Outlook Calendar Bridge/tools"
 pwsh="${BRIDGE_PWSH:-$support/powershell/pwsh}"
 module="${BRIDGE_GRAPH_MODULE:-$support/graph/Microsoft.Graph.Authentication.psd1}"
 if [[ -x "$pwsh" && -f "$module" ]]; then

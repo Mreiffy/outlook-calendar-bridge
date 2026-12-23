@@ -19,6 +19,7 @@ def stamp(value):
 
 
 def transaction(calendar, local_id):
+    # Microsoft uses this value to reject duplicates. It must outlive any product name.
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f"outlook-calendar-bridge/{calendar}/{local_id}"))
 
 

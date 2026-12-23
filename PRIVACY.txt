@@ -1,18 +1,18 @@
-Calendar Bridge privacy notice
+Syncalo privacy notice
 Preview edition • December 23, 2026
 
-Calendar Bridge runs on your Mac. It connects your primary Microsoft 365 work or school calendar with Apple Calendar. The software does not send calendar contents to a server operated by the app publisher. It includes no advertising or analytics service.
+Syncalo runs on your Mac. It connects your primary Microsoft 365 work or school calendar with Apple Calendar. The software does not send calendar contents to a server operated by the app publisher. It includes no advertising or analytics service.
 
 What you allow
 
-Microsoft handles sign-in. Viewing starts with delegated Calendars.ReadBasic. Private availability and optional two-way editing require Calendars.ReadWrite. Microsoft grants that permission for your calendars, even though the bridge uses your primary calendar. macOS requires Full Calendar Access to maintain copies. This lets the app read other calendars. It uses the calendars you select when availability sharing is on. Follow your employer’s data policies, particularly for iCloud.
+Microsoft handles sign-in. Viewing starts with delegated Calendars.ReadBasic. Private availability and optional two-way editing require Calendars.ReadWrite. Microsoft grants that permission for your calendars, even though Syncalo uses your primary calendar. macOS requires Full Calendar Access to maintain copies. This lets the app read other calendars. It uses the calendars you select when availability sharing is on. Follow your employer’s data policies, particularly for iCloud.
 
 Where your information goes
 
-• Microsoft supplies calendar dates, titles, locations, links, availability, reminders and identifiers. Incremental responses may also include notes and attendees. The bridge excludes those details from its saved views. Private, personal and confidential meetings are masked in the Apple copy.
+• Microsoft supplies calendar dates, titles, locations, links, availability, reminders and identifiers. Incremental responses may also include notes and attendees. Syncalo excludes those details from its saved views. Private, personal and confidential meetings are masked in the Apple copy.
 • Your Mac stores the work email, settings, calendar identifiers, a rolling snapshot, change tracking information, links and records used to avoid duplicates and reconcile edits. These files are inside your local user account. Your device backups may include them. Registered builds keep Microsoft refresh credentials in macOS Keychain. The community preview uses Microsoft Graph PowerShell’s shared sign-in.
-• If you enable private availability, the bridge uses dates, times and local comparisons of titles and identifiers to recognize existing work events. It sends Microsoft start and end times, a private Busy label, sync identifiers and availability settings. Personal titles, locations, notes, calendar names and guests are excluded. People with access to your schedule can infer when you are occupied.
-• The overlap list compares calendars using digests. It fills in event names from the calendars on this Mac, keeps them in memory and does not save or upload them. If you turn on Alerts, macOS shows the work meeting and personal event names in a notification. Notification settings control whether they appear on the lock screen. To avoid repeating an alert, the bridge saves digests and event times.
+• If you enable private availability, Syncalo uses dates, times and local comparisons of titles and identifiers to recognize existing work events. It sends Microsoft start and end times, a private Busy label, sync identifiers and availability settings. Personal titles, locations, notes, calendar names and guests are excluded. People with access to your schedule can infer when you are occupied.
+• The overlap list compares calendars using digests. It fills in event names from the calendars on this Mac, keeps them in memory and does not save or upload them. If you turn on Alerts, macOS shows the work meeting and personal event names in a notification. Notification settings control whether they appear on the lock screen. To avoid repeating an alert, Syncalo saves digests and event times.
 • Preview reads your calendars and Outlook. It does not change either one.
 • Each new Busy block carries a random identifier with a check value derived from your work address. It lets another Mac signed in to the same account recognize the block. It contains no calendar information.
 • Two-way editing can send changes to Microsoft, including titles and locations. Meeting updates, responses and cancellations may notify other people.
@@ -21,11 +21,11 @@ Where your information goes
 
 Control, retention and deletion
 
-The bridge needs to keep running on an awake, connected Mac. Its working view normally covers 30 days behind and 365 days ahead. Historical digests and receipts can remain for several weeks to prevent duplicate events. The last successful view remains until replaced or removed.
+Syncalo needs to keep running on an awake, connected Mac. Its working view normally covers 30 days behind and 365 days ahead. Historical digests and receipts can remain for several weeks to prevent duplicate events. The last successful view remains until replaced or removed.
 
 To remove the integration before uninstalling, open Account and choose Disconnect. Keep the Mac online until the sign-in screen returns. This turns off synchronization, removes tracked upcoming private blocks, removes managed iCloud copies and unchanged, recognized Mac copies, and clears linked settings and local sync records. It leaves original appointments, past Busy blocks, calendar containers, edited or unrecognized items and external backups in place. Review any retained copies in Calendar.
 
-If access is permanently lost, Forget Locally clears this Mac’s bridge records. It leaves calendar entries in place. Remove unwanted copies manually. Dragging the app to the Trash alone does not remove its data. You may then remove the Calendar Bridge application and its remaining tools in ~/Library/Application Support/Outlook Calendar Bridge. Only remove that folder after completing cleanup.
+If access is permanently lost, Forget Locally clears this Mac’s Syncalo records. It leaves calendar entries in place. Remove unwanted copies manually. Dragging the app to the Trash alone does not remove its data. You may then remove the Syncalo application and its remaining tools in ~/Library/Application Support/Syncalo. If you upgraded from Calendar Bridge, the folder is named Outlook Calendar Bridge. Only remove that folder after completing cleanup.
 
 Review Microsoft access at https://myapps.microsoft.com or https://account.live.com/consent/Manage. Your administrator may need to remove organizational consent. The community sign-in is shared with Microsoft Graph Command Line Tools. Revoking it may affect other tools. Revoke Apple permission in System Settings → Privacy & Security → Calendars.
 
