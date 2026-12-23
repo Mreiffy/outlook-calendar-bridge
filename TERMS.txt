@@ -1,11 +1,11 @@
 Calendar Bridge preview terms
-December 12, 2026
+December 23, 2026
 
 Use the preview with accounts and data you are authorized to manage. You need your own valid access to macOS and Microsoft 365. iCloud is optional. Your organization may restrict sign-in, data duplication or calendar publishing. Respect those controls.
 
-Review the calendars you select before enabling availability. All calendars includes subscriptions. Timed events marked Free still reserve time. With Include all-day events on, holidays and vacations can reserve entire days. If another device displays both calendars, copies can appear side by side.
+Review the calendars you select before enabling availability. All calendars includes subscriptions. With Include timed events marked Free on, those events reserve time. With Include all-day events on, holidays and vacations can reserve entire days. Protected hours leave time outside them open for booking. If another device displays both calendars, copies can appear side by side.
 
-Calendar changes can be delayed by sleep, network outages, permission changes and service limits. Check critical appointments in the original calendar. No software can guarantee that other people will avoid scheduling over your private time.
+Calendar changes can be delayed by sleep, network outages, permission changes and service limits. Check critical appointments in the original calendar. No software can guarantee that other people will avoid scheduling over your private time. Alerts depend on macOS notification settings, a running app and an awake Mac.
 
 Two-way editing is experimental. It can change or delete appointments and send meeting responses. Back up your calendars and test with a separate account before enabling it. Switch off availability or use Account → Disconnect before removing the app.
 

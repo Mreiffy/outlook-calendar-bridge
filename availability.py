@@ -1,14 +1,17 @@
 """Project Apple event intervals into private Outlook availability appointments."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
+import os
 import unicodedata
 import uuid
+from zoneinfo import ZoneInfo
 
 
 OFF = {"mode": "off", "calendars": []}
 BATCH = 20
 DAY = 86400
+OVERLAP_DAYS = 30
 
 
 def fingerprint(account, value):
@@ -16,6 +19,38 @@ def fingerprint(account, value):
         return None
     value = unicodedata.normalize("NFC", value.strip().lower())
     return hashlib.sha256((account + "\n" + value).encode()).hexdigest()
+
+
+def mark(owner, seed):
+    return hashlib.sha256(b"calendar-bridge-busy\n" + (owner or "").encode() + b"\n" + seed).digest()[:6]
+
+
+def mint(owner):
+    """A random receipt that any Mac signed in to the same mailbox can recognize as ours."""
+    seed = os.urandom(10)
+    return str(uuid.UUID(bytes=seed + mark(owner, seed)))
+
+
+def minted(owner, token):
+    try:
+        value = uuid.UUID(token)
+    except (ValueError, TypeError, AttributeError):
+        return False
+    return str(value) == token and value.bytes[10:] == mark(owner, value.bytes[:10])
+
+
+def earlier_blocks(owner, rows, holds, now):
+    """Blocks this mailbox received from an installation whose records are gone."""
+    known = {h["id"] for h in holds.values() if h.get("id")}
+    return [r for r in rows if r["manageable"] and r["end"] > now and r["id"] not in known
+            and r.get("token") not in holds and minted(owner, r.get("token"))]
+
+
+def adopt(owner, rows, holds, now):
+    found = earlier_blocks(owner, rows, holds, now)
+    for row in found:
+        holds[row["token"]] = {"start": row["start"], "end": row["end"], "id": row["id"], "submitted": now}
+    return len(found)
 
 
 def union(spans):
@@ -28,6 +63,42 @@ def union(spans):
         else:
             result.append((start, end))
     return result
+
+
+def intersect(first, second):
+    """Both inputs are sorted and disjoint."""
+    result = []
+    i = j = 0
+    while i < len(first) and j < len(second):
+        start = max(first[i][0], second[j][0])
+        end = min(first[i][1], second[j][1])
+        if start < end:
+            result.append((start, end))
+        if first[i][1] < second[j][1]:
+            i += 1
+        else:
+            j += 1
+    return result
+
+
+def protected_hours(hours, zone, lower, upper):
+    """Turn weekdays and wall-clock minutes into intervals. Daylight saving shifts keep the clock time."""
+    tz = ZoneInfo(zone)
+
+    def moment(day, minutes):
+        clock = datetime(day.year, day.month, day.day) + timedelta(minutes=minutes)
+        return int(clock.replace(tzinfo=tz).timestamp())
+
+    # An overnight window belongs to the day it starts on.
+    finish = hours["end"] + (1440 if hours["end"] <= hours["start"] else 0)
+    day = datetime.fromtimestamp(lower, tz).date() - timedelta(days=1)
+    last = datetime.fromtimestamp(upper, tz).date()
+    windows = []
+    while day <= last:
+        if day.isoweekday() in hours["days"]:
+            windows.append((moment(day, hours["start"]), moment(day, finish)))
+        day += timedelta(days=1)
+    return union(windows)
 
 
 def uncovered(personal, occupied):
@@ -73,10 +144,12 @@ def observed_holds(rows, holds):
     return originals, observed
 
 
-def desired_spans(capture, originals, holds, now, known_uids=(), apple_neutral=None):
+def personal_events(capture, originals, holds, now, known_uids=(), apple_neutral=None):
+    """Leave out copies of Outlook appointments and echoes of our own blocks."""
     lower, upper = capture["start"], capture["end"]
     if lower >= upper:
         raise ValueError("Invalid availability window.")
+    after = 60 * ((capture.get("selection") or {}).get("after") or 0)
     identifiers = set(known_uids)
     identifiers.update(r["uid"] for r in originals if r.get("uid"))
     identifiers.update(h["uid"] for h in holds.values() if h.get("uid"))
@@ -107,12 +180,51 @@ def desired_spans(capture, originals, holds, now, known_uids=(), apple_neutral=N
         if (work_source and event["neutral"] and local_key not in apple_neutral
                 and ((a, b) in shadows or (a, b) in private_times)):
             continue
-        if b > now and a < upper:
-            personal.append((max(a, lower), min(b, upper)))
+        # Keep the trip home after an appointment has ended.
+        if b + after > now and a < upper:
+            personal.append(event)
             if local_key and event["neutral"]:
                 apple_neutral[local_key] = max(apple_neutral.get(local_key, 0), b + 30 * DAY)
+    return personal
+
+
+def desired_spans(capture, originals, holds, now, known_uids=(), apple_neutral=None, personal=None):
+    lower, upper = capture["start"], capture["end"]
+    if personal is None:
+        personal = personal_events(capture, originals, holds, now, known_uids, apple_neutral)
+    rules = capture.get("selection") or {}
+    before, after = (60 * (rules.get(side) or 0) for side in ("before", "after"))
+    spans = []
+    for event in personal:
+        a, b = event["start"], event["end"]
+        # An unrecognized echo of our own block is called Busy. Padding it would widen
+        # the block on every pass. All-day entries have no travel time either.
+        if not event["neutral"] and not event.get("allDay"):
+            a, b = a - before, b + after
+        spans.append((max(a, lower), min(b, upper)))
+    spans = union(spans)
+    if rules.get("hours"):
+        spans = intersect(spans, protected_hours(rules["hours"], capture["zone"], lower, upper))
     occupied = [(r["start"], r["end"]) for r in originals if r["showAs"] in ("busy", "oof")]
-    return [span for span in uncovered(personal, occupied) if span[1] > now]
+    return [span for span in uncovered(spans, occupied) if span[1] > now]
+
+
+def overlaps(personal, originals, now):
+    """Upcoming work appointments booked over personal time. Returns digests, never titles."""
+    limit = now + OVERLAP_DAYS * DAY
+    work = [r for r in originals if r["showAs"] in ("busy", "oof", "tentative") and not r.get("allDay")
+            and r["end"] > now and r["start"] < limit]
+    found = {}
+    for event in personal:
+        if event["neutral"] or event.get("allDay") or not event.get("localKey") or event["start"] >= limit:
+            continue
+        for row in work:
+            start, end = max(event["start"], row["start"]), min(event["end"], row["end"])
+            if start < end and end > now:
+                work_key = hashlib.sha256(row["id"].encode()).hexdigest()
+                found[event["localKey"], work_key, start] = {
+                    "start": start, "end": end, "local": event["localKey"], "work": work_key}
+    return sorted(found.values(), key=lambda o: (o["start"], o["end"], o["local"], o["work"]))[:50]
 
 
 def iso_time(seconds):
@@ -136,7 +248,9 @@ def check_sources(capture, ledger, changes):
 
 def plan(capture, rows, holds, now, known_uids=(), apple_neutral=None):
     originals, observed = observed_holds(rows, holds)
-    wanted = set(desired_spans(capture, originals, holds, now, known_uids, apple_neutral))
+    owner = capture.get("accountKey")
+    personal = personal_events(capture, originals, holds, now, known_uids, apple_neutral)
+    wanted = set(desired_spans(capture, originals, holds, now, personal=personal))
     active = {}
     for token, hold in list(holds.items()):
         if hold.get("retired") and token not in observed:
@@ -150,7 +264,7 @@ def plan(capture, rows, holds, now, known_uids=(), apple_neutral=None):
             active.setdefault((hold["start"], hold["end"]), token)
     for span in sorted(wanted):
         if span not in active:
-            token = str(uuid.uuid4())
+            token = mint(owner)
             holds[token] = {"start": span[0], "end": span[1]}
             active[span] = token
     changes = []
@@ -192,8 +306,11 @@ def plan(capture, rows, holds, now, known_uids=(), apple_neutral=None):
     confirmed = sum(1 for span in wanted if active[span] in observed and
                     observed[active[span]]["manageable"] and
                     (observed[active[span]]["start"], observed[active[span]]["end"]) == span)
+    earlier = earlier_blocks(owner, originals, holds, now)
+    leftover = {r["id"] for r in earlier}
     return changes, {"blocks": len(wanted), "confirmed": confirmed,
-                     "pending": waiting + len(changes), "protected": protected}
+                     "pending": waiting + len(changes), "protected": protected, "earlier": len(earlier),
+                     "overlaps": overlaps(personal, [r for r in originals if r["id"] not in leftover], now)}
 
 
 def acknowledge(changes, replies, holds, status, now):
@@ -218,6 +335,7 @@ def acknowledge(changes, replies, holds, status, now):
             if change["op"] == "ensure":
                 continue
         else:
-            status["failed"] = True
+            # A throttled or overloaded service will take the change on a later sync.
+            status["slowed" if reply.get("status") in (429, 503, 504) else "failed"] = True
             continue
         status["pending"] -= 1

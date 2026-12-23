@@ -88,7 +88,7 @@ enum CalendarMirrorError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .accessRequired:
-            return "Allow Outlook Calendar Bridge access in System Settings under Privacy & Security → Calendars, then try again."
+            return "Allow Calendar Bridge access in System Settings under Privacy & Security → Calendars, then try again."
         case .linkedCalendarUnavailable:
             return "The linked On My Mac calendar is unavailable. Open Apple Calendar and check that it is still present."
         case .localSourceUnavailable:
@@ -114,6 +114,8 @@ final class CalendarMirror {
     }
 
     let store = EKEventStore()
+    // Names for the overlap list. They stay in memory and are never written to disk or sent.
+    var personalTitles = [String: String]()
     private let bindingKey = "outlookLocalCalendar"
 
     var binding: Binding? {

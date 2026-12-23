@@ -90,6 +90,7 @@ for slice in "${slices[@]}"; do
     "$source_root/macos/CalendarMirror.swift" "$source_root/macos/MacEventLinks.swift" "$source_root/macos/TwoWayCalendar.swift" \
     "$source_root/macos/ConnectionTest.swift" "$source_root/macos/PhoneCalendar.swift" "$source_root/macos/PhonePairing.swift" \
     "$source_root/macos/OutlookAvailability.swift" "$source_root/macos/LoginItem.swift" \
+    "$source_root/macos/Overlaps.swift" "$source_root/macos/SyncAlerts.swift" \
     "$source_root/macos/MicrosoftSignIn.swift" "$source_root/macos/Updates.swift" \
     -o "$work/OutlookCalendarBridge-$slice"
 done

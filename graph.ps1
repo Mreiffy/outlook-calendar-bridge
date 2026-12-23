@@ -225,8 +225,8 @@ try {
         } elseif ($Availability) {
             $fields = 'id,iCalUId,subject,start,end,isAllDay,originalStartTimeZone,originalEndTimeZone,isCancelled,showAs,sensitivity,type,isOrganizer,isReminderOn,transactionId'
         } elseif ($WriteAccess) { $fields += ',changeKey,type,isOrganizer,attendees,responseStatus,transactionId' }
-        elseif ($IncludeTransactions) { $fields += ',transactionId,type' }
-        else { $fields += ',type' }
+        elseif ($IncludeTransactions) { $fields += ',transactionId,type,iCalUId' }
+        else { $fields += ',type,iCalUId' }
         $startQuery = [Uri]::EscapeDataString($Start)
         $endQuery = [Uri]::EscapeDataString($End)
         $headers['Accept-Encoding'] = 'gzip'

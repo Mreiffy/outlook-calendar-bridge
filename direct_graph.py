@@ -5,6 +5,7 @@ import http.client
 import json
 from pathlib import Path
 import ssl
+import time
 from urllib.parse import quote, urlencode, urlsplit
 from uuid import UUID
 
@@ -16,12 +17,15 @@ FIELDS = ("id,subject,start,end,isAllDay,isCancelled,location,sensitivity,showAs
           "originalEndTimeZone,webLink,onlineMeeting,isReminderOn,reminderMinutesBeforeStart,type")
 BUSY_FIELDS = ("id,iCalUId,subject,start,end,isAllDay,originalStartTimeZone,originalEndTimeZone,"
                "isCancelled,showAs,sensitivity,type,isOrganizer,isReminderOn,transactionId")
+RETRIES = 3
+LONGEST_PAUSE = 30
 NORMAL_EDIT = {"start", "end", "location", "subject", "showAs", "isAllDay"}
 
 
 class GraphError(Exception):
-    def __init__(self, status=0):
+    def __init__(self, status=0, pause=None):
         self.status = status
+        self.pause = pause
         super().__init__("Microsoft sign-in required (invalid_grant)." if status == 401 else
                          "Microsoft Graph could not sync the calendar.")
 
@@ -34,6 +38,18 @@ class Client:
         self.checked = None
 
     def request(self, method, url, body=None, version=None):
+        """Honor Microsoft's requested pause. A 429 was never processed, so any method can repeat it."""
+        for attempt in range(RETRIES + 1):
+            try:
+                return self.send(method, url, body, version)
+            except GraphError as error:
+                repeatable = error.status == 429 or (method == "GET" and error.status in (503, 504))
+                pause = 2 ** attempt if error.pause is None else error.pause
+                if not repeatable or attempt == RETRIES or pause > LONGEST_PAUSE:
+                    raise
+            time.sleep(pause)
+
+    def send(self, method, url, body, version):
         if not url.startswith(ROOT + "/"):
             raise GraphError()
         headers = {"Authorization": "Bearer " + self.token,
@@ -51,7 +67,8 @@ class Client:
             connection.request(method, path, None if body is None else json.dumps(body).encode(), headers)
             reply = connection.getresponse()
             if not 200 <= reply.status < 300:
-                raise GraphError(reply.status)
+                pause = reply.getheader("Retry-After") or ""
+                raise GraphError(reply.status, int(pause) if pause.isdecimal() else None)
             data = reply.read()
             return json.loads(data) if data else {}
         except (OSError, ValueError, http.client.HTTPException):
@@ -90,6 +107,9 @@ class Client:
             fields = fields + ",iCalUId,isOrganizer" if combined else BUSY_FIELDS
         elif editing:
             fields += ",changeKey,isOrganizer,attendees,responseStatus"
+        else:
+            # Lets a preview recognize copies of work appointments before write access is granted.
+            fields += ",iCalUId"
         params = {"startDateTime": start, "endDateTime": end}
         if incremental:
             url = delta["cursor"] or ROOT + "/calendarView/delta?" + urlencode(params)

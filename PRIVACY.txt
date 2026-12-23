@@ -1,5 +1,5 @@
 Calendar Bridge privacy notice
-Preview edition • December 12, 2026
+Preview edition • December 23, 2026
 
 Calendar Bridge runs on your Mac. It connects your primary Microsoft 365 work or school calendar with Apple Calendar. The software does not send calendar contents to a server operated by the app publisher. It includes no advertising or analytics service.
 
@@ -12,6 +12,9 @@ Where your information goes
 • Microsoft supplies calendar dates, titles, locations, links, availability, reminders and identifiers. Incremental responses may also include notes and attendees. The bridge excludes those details from its saved views. Private, personal and confidential meetings are masked in the Apple copy.
 • Your Mac stores the work email, settings, calendar identifiers, a rolling snapshot, change tracking information, links and records used to avoid duplicates and reconcile edits. These files are inside your local user account. Your device backups may include them. Registered builds keep Microsoft refresh credentials in macOS Keychain. The community preview uses Microsoft Graph PowerShell’s shared sign-in.
 • If you enable private availability, the bridge uses dates, times and local comparisons of titles and identifiers to recognize existing work events. It sends Microsoft start and end times, a private Busy label, sync identifiers and availability settings. Personal titles, locations, notes, calendar names and guests are excluded. People with access to your schedule can infer when you are occupied.
+• The overlap list compares calendars using digests. It fills in event names from the calendars on this Mac, keeps them in memory and does not save or upload them. If you turn on Alerts, macOS shows the work meeting and personal event names in a notification. Notification settings control whether they appear on the lock screen. To avoid repeating an alert, the bridge saves digests and event times.
+• Preview reads your calendars and Outlook. It does not change either one.
+• Each new Busy block carries a random identifier with a check value derived from your work address. It lets another Mac signed in to the same account recognize the block. It contains no calendar information.
 • Two-way editing can send changes to Microsoft, including titles and locations. Meeting updates, responses and cancellations may notify other people.
 • If you turn on the iPhone copy, iCloud receives times, reminders and sync markers. Event details mode also sends non-private titles and locations. Use a private, unshared calendar.
 • The community build downloads Microsoft components from GitHub and PowerShell Gallery. Optional preview update checks contact GitHub. Commercial updates use the publisher’s signed update feed. Network providers can receive ordinary connection information such as your IP address. Calendar contents are not part of update checks.

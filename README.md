@@ -1,8 +1,16 @@
 # Calendar Bridge
 
-See your Microsoft 365 work or school calendar in Apple Calendar on your Mac. The bridge adds a calendar called **Outlook (On My Mac)** and keeps it up to date while the app is running. You can also use your Apple calendars to reserve private Busy time in Outlook.
+Keep coworkers from booking over your personal time. Calendar Bridge turns events from any calendar in Apple Calendar, including iCloud and Google, into private Busy time on your Microsoft 365 work calendar. It also shows your work calendar in Apple Calendar.
+
+It runs on your Mac and connects directly to Microsoft. There is no bridge account and no server in between that holds your calendars.
+
+- **Choose what counts.** Pick calendars, limit blocking to working hours, and add travel time around appointments.
+- **Preview first.** See the exact Busy times before anything reaches your work calendar.
+- **Hear about problems.** Get an alert when a work meeting lands on personal time, or when sync stops.
 
 **[Download Calendar Bridge 0.7.1 for Mac (.dmg)](https://github.com/Mreiffy/outlook-calendar-bridge/releases/download/v0.7.1/Calendar-Bridge.dmg)** · Free preview · macOS 14 or later · Apple silicon and Intel
+
+This page describes version 0.8.0. Until it is released, the download above is version 0.7.1.
 
 The app is free and open source. You'll need a work or school Microsoft 365 account. Your organization may require approval. Apple has not notarized this preview, so macOS may ask you to confirm before opening it. [Release notes and checksum](https://github.com/Mreiffy/outlook-calendar-bridge/releases/tag/v0.7.1) · [Privacy](PRIVACY.txt) · [Preview terms](TERMS.txt)
 
@@ -38,6 +46,16 @@ Close the window to keep syncing in the menu bar. **Quit Calendar Bridge** stops
 
 The bridge checks about once a minute while your Mac is awake and online. It checks again after wake and when you return to Apple Calendar. The menu bar shows the last successful sync and has a **Sync Now** button. Open at Login cannot update Busy blocks or iCloud copies while the Mac is asleep or powered off. [Direct Exchange sync on iPhone](#edit-events-on-iphone-with-exchange) works independently.
 
+## Get alerts
+
+Turn on **Alerts** in Calendar Bridge and allow notifications when macOS asks. You get one when:
+
+- a new work meeting overlaps personal time. Existing overlaps are listed without an alert.
+- sync has failed for two hours while the Mac was awake, or for a day across shorter sessions.
+- Microsoft needs you to sign in again, or the bridge loses access to Apple Calendar.
+
+Each interruption produces one alert. The menu bar icon also changes until it is resolved.
+
 ## Manage your account
 
 - **Account → Reset Sync** requests a fresh Outlook view while keeping your sign-in, event links and Busy blocks. Most view-only refreshes download just the changes. A new day, recurring series edit or incomplete response can require a full read.
@@ -48,17 +66,38 @@ The bridge checks about once a minute while your Mac is awake and online. It che
 
 ## Show personal time as Busy in Outlook
 
-In the Mac app, open **Outlook Availability…**, choose **All calendars** or **Choose calendars**, and click **Save**. This option starts off. Microsoft may ask you or your administrator to approve delegated calendar write access. You can use availability sharing with regular two-way editing turned off.
+In the Mac app, open **Outlook Availability…** and choose **All calendars** or **Choose calendars**. Click **Preview** to see how many Busy blocks Outlook would receive and when the next ones start. Click **Save** to begin. Preview reads both calendars and changes neither. This option starts off. Microsoft may ask you or your administrator to approve delegated calendar write access. You can use availability sharing with regular two-way editing turned off.
 
 For the year ahead, the bridge reserves each occupied stretch as a private appointment called **Busy** on your primary Outlook calendar. Coworkers checking Scheduling Assistant see the reserved time. Each appointment contains the start and end times, with reminders off. Personal titles, invitees, notes, links, locations and calendar names stay out of Outlook.
 
-**Seeing long Busy blocks?** In **Outlook Availability…**, turn off **Include all-day events** and click **Save**. Leave the bridge running while it removes upcoming Busy time that came only from all-day entries. Overlapping timed appointments stay covered. This also excludes all-day vacations. The switch is off for new setups. If you already share availability, it stays on until you change it.
+### Choose what gets blocked
 
-The switch works with both calendar choices. It uses Apple Calendar’s **all-day** setting, so timed events still count even if they last overnight or are marked Free. **All calendars** includes new calendars and subscriptions. To skip a particular calendar, use **Choose calendars**.
+| Rule | What it does |
+| --- | --- |
+| **Protect only certain hours** | Blocks time on the weekdays and hours you pick, in your Mac’s time zone. Evenings and weekends stay out of Outlook. Windows can run past midnight. |
+| **Travel time** | Adds up to two hours before and after each timed event. |
+| **Include all-day events** | Counts holidays, vacations and other all-day entries. |
+| **Include timed events marked Free** | Counts timed events whose Apple Calendar availability is Free. |
+
+Both switches are off for new setups. If you already share availability, they stay on until you change them. Invitations you declined never block time. **All calendars** includes new calendars and subscriptions. To skip a particular calendar, use **Choose calendars**.
+
+**Seeing long Busy blocks?** Turn off **Include all-day events** and click **Save**. Leave the bridge running while it removes upcoming Busy time that came only from all-day entries. Overlapping timed appointments stay covered. This also excludes all-day vacations. The switch uses Apple Calendar’s **all-day** setting, so timed events still count even if they last overnight.
 
 Overlapping Apple events share one block. The bridge skips its own calendar copies, recognizes existing Outlook meetings, and fills only time that Outlook does not already show as Busy or Out of Office. Moves and cancellations update availability on the next sync while the Mac is awake and the bridge is running. Choose **Off → Save** to remove its upcoming blocks. Outlook appointments you repurpose or invite people to are left for you to review.
 
 The app and menu bar show how many Busy blocks Outlook has verified. The first sync can take several minutes for a large calendar. Leave the app running while it works. If an Apple calendar disappears during a refresh, the bridge checks again before removing its blocks. If a calendar you chose is unavailable, reconnect it or save a new selection in **Outlook Availability…**.
+
+### When work lands on personal time
+
+A Busy block can’t stop an organizer from inviting you anyway. If a work meeting in the next 30 days overlaps a personal event, **Review Overlaps…** lists both by name with a link to the meeting in Outlook. The names are matched on your Mac and are never uploaded or saved by this list. All-day events are left out.
+
+### Move to a new Mac
+
+Use **Account → Disconnect** on the old Mac to remove its blocks. If that Mac is gone, connect the same account on the new one and turn on Outlook Availability. When Outlook still holds Busy blocks from the earlier setup, the sheet offers **Take Over**. The new Mac then updates or removes them with the rest. Blocks created before version 0.8.0 can’t be recognized this way and need to be deleted in Outlook.
+
+Run the bridge on one Mac at a time. A takeover removes blocks that match nothing in the new Mac’s calendars, even if another Mac still wants them.
+
+### More about these blocks
 
 The bridge hides these Outlook blocks from its own Mac and iCloud copies. If a device displays both your personal calendar and the Outlook account directly, that device can show the original event and Outlook’s private Busy block side by side.
 

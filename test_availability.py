@@ -30,10 +30,11 @@ class AvailabilityTests(unittest.TestCase):
         self.assertFalse(bridge.busy_selection(a.OFF)["includeAllDay"])
         for mode, ids in [("all", []), ("selected", ["one"])]:
             legacy = {"mode": mode, "calendars": ids}
-            self.assertEqual(bridge.busy_selection(legacy), dict(legacy, includeAllDay=True))
+            rules = {"includeFree": True, "hours": None, "before": 0, "after": 0}
+            self.assertEqual(bridge.busy_selection(legacy), dict(legacy, includeAllDay=True, **rules))
             self.assertNotIn("includeAllDay", legacy)
             timed = dict(legacy, includeAllDay=False)
-            self.assertEqual(bridge.busy_selection(timed), timed)
+            self.assertEqual(bridge.busy_selection(timed), dict(timed, **rules))
             with self.assertRaises(bridge.BridgeError):
                 bridge.busy_selection(dict(legacy, includeAllDay="false"))
 
@@ -157,7 +158,8 @@ class AvailabilityTests(unittest.TestCase):
                 bridge.publish_busy_changes({}, "", "", ledger, changes, status)
                 self.assertEqual(graph.call_count, 2)
                 self.assertEqual(status["pending"], 45 - a.BATCH)
-                self.assertTrue(status["failed"])
+                self.assertTrue(status["slowed"])
+                self.assertNotIn("failed", status)
                 self.assertNotIn("submitted", ledger["holds"][changes[-1]["key"]])
                 self.assertEqual(bridge.read_json(root / "busy-blocks.json"), ledger)
 
@@ -253,12 +255,14 @@ class AvailabilityTests(unittest.TestCase):
             now = int(datetime.now(timezone.utc).timestamp())
             ticket = str(uuid4())
             with patch.multiple(bridge, STATE=state, CONFIG=cfg), patch.object(bridge, "graph_events", return_value=[]) as graph:
-                args = SimpleNamespace(mode="all", owner=owner, calendar=[], cached=True, include_all_day=False)
+                args = SimpleNamespace(mode="all", owner=owner, calendar=[], cached=True, include_all_day=False,
+                                       include_free=False, hours=None, before=0, after=0)
                 bridge.set_busy_sources(args)
                 self.assertEqual(graph.call_args.kwargs, {"changes": [], "availability_only": True})
                 self.assertFalse(bridge.config().get("two_way"))
                 selected = bridge.config()["busySelection"]
-                self.assertEqual(selected, {"mode": "all", "calendars": [], "includeAllDay": False})
+                self.assertEqual(selected, {"mode": "all", "calendars": [], "includeAllDay": False, "includeFree": False,
+                                            "hours": None, "before": 0, "after": 0})
                 data = {"accountKey": owner, "selection": selected, "start": now-100, "end": now+500,
                         "capturedAt": now, "zone": "UTC", "events": [local(now+10, now+60)]}
                 bridge.write_json(state / f"busy-capture-{ticket}.json", data)
