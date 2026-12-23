@@ -38,7 +38,7 @@ esac
 
 mkdir -p "$output"
 output="$(cd "$output" && pwd)"
-name="Calendar Bridge"
+name="Syncalo"
 app="$output/$name.app"
 bundle="$work/$name.app"
 mkdir -p "$bundle/Contents/"{MacOS,Helpers,Resources}
@@ -86,19 +86,19 @@ cp "$work/helper/bridge-helper" "$bundle/Contents/Helpers/"
 sdk=$(/usr/bin/xcrun --sdk macosx --show-sdk-path)
 for slice in "${slices[@]}"; do
   /usr/bin/xcrun swiftc -O "${swift_flags[@]}" -sdk "$sdk" \
-    -target "$slice-apple-macosx$minimum" "$source_root/macos/OutlookCalendarBridge.swift" \
+    -target "$slice-apple-macosx$minimum" "$source_root/macos/SyncaloApp.swift" \
     "$source_root/macos/CalendarMirror.swift" "$source_root/macos/MacEventLinks.swift" "$source_root/macos/TwoWayCalendar.swift" \
     "$source_root/macos/ConnectionTest.swift" "$source_root/macos/PhoneCalendar.swift" "$source_root/macos/PhonePairing.swift" \
     "$source_root/macos/OutlookAvailability.swift" "$source_root/macos/LoginItem.swift" \
-    "$source_root/macos/Overlaps.swift" "$source_root/macos/SyncAlerts.swift" \
+    "$source_root/macos/Overlaps.swift" "$source_root/macos/SyncAlerts.swift" "$source_root/macos/PreviousInstall.swift" \
     "$source_root/macos/MicrosoftSignIn.swift" "$source_root/macos/Updates.swift" \
-    -o "$work/OutlookCalendarBridge-$slice"
+    -o "$work/Syncalo-$slice"
 done
 if [[ "$architecture" == universal2 ]]; then
-  /usr/bin/xcrun lipo -create "$work/OutlookCalendarBridge-arm64" "$work/OutlookCalendarBridge-x86_64" \
-    -output "$bundle/Contents/MacOS/OutlookCalendarBridge"
+  /usr/bin/xcrun lipo -create "$work/Syncalo-arm64" "$work/Syncalo-x86_64" \
+    -output "$bundle/Contents/MacOS/Syncalo"
 else
-  cp "$work/OutlookCalendarBridge-$architecture" "$bundle/Contents/MacOS/OutlookCalendarBridge"
+  cp "$work/Syncalo-$architecture" "$bundle/Contents/MacOS/Syncalo"
 fi
 
 iconset="$work/AppIcon.iconset"
@@ -135,7 +135,7 @@ if [[ "$edition" != community ]]; then
 fi
 /usr/bin/ditto "${copy_flags[@]}" "$bundle" "$work/disk/$name.app"
 if [[ -n "$notary_profile" ]]; then /usr/bin/xcrun stapler validate "$work/disk/$name.app"; fi
-dmg="$output/Calendar-Bridge-$architecture.dmg"
+dmg="$output/Syncalo-$architecture.dmg"
 /usr/bin/hdiutil create -quiet -ov -format UDZO -fs HFS+ -volname "$name" \
   -srcfolder "$work/disk" "$dmg"
 if [[ -n "$identity" ]]; then
@@ -149,7 +149,7 @@ if [[ "$edition" == commercial ]]; then
   # Stage a versioned, signed feed locally. Publishing is a separate release decision.
   mkdir -p "$output/updates"
   version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$bundle/Contents/Info.plist")
-  cp "$dmg" "$output/updates/Calendar-Bridge-$version.dmg"
+  cp "$dmg" "$output/updates/Syncalo-$version.dmg"
   "$work/sparkle/bin/generate_appcast" --download-url-prefix "${BRIDGE_UPDATE_FEED%/*}/" \
     -o "$output/updates/${BRIDGE_UPDATE_FEED##*/}" "$output/updates"
 fi

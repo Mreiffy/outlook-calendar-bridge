@@ -1,4 +1,4 @@
-Calendar Bridge preview terms
+Syncalo preview terms
 December 23, 2026
 
 Use the preview with accounts and data you are authorized to manage. You need your own valid access to macOS and Microsoft 365. iCloud is optional. Your organization may restrict sign-in, data duplication or calendar publishing. Respect those controls.
@@ -11,6 +11,6 @@ Two-way editing is experimental. It can change or delete appointments and send m
 
 The open-source components remain available under their accompanying licenses, including the MIT license. Keep applicable copyright and license notices when redistributing them. The preview carries no service-level or uptime commitment. It is supplied as-is to the extent allowed by law. These terms do not limit applicable statutory rights.
 
-Microsoft, Outlook, Apple, macOS and iCloud are trademarks of their respective owners. Calendar Bridge is an independent product. Neither Microsoft nor Apple sponsors or endorses it.
+Microsoft, Outlook, Apple, macOS and iCloud are trademarks of their respective owners. Syncalo is an independent product. Neither Microsoft nor Apple sponsors or endorses it.
 
 For help, contact your preview provider. See the included privacy notice for data handling and removal instructions.

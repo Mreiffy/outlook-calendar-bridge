@@ -39,7 +39,7 @@ final class LoginItem: ObservableObject {
     var guidance: String? {
         switch status {
         case .requiresApproval:
-            return "Allow Calendar Bridge in System Settings → General → Login Items & Extensions."
+            return "Allow Syncalo in System Settings → General → Login Items & Extensions."
         default:
             return failure
         }
@@ -77,7 +77,7 @@ final class LoginItem: ObservableObject {
         }
         refresh()
         if desired ? !enabled : !off {
-            failure = status == .notFound ? "Open Calendar Bridge from Applications, then try again."
+            failure = status == .notFound ? "Open Syncalo from Applications, then try again."
                 : "macOS couldn’t change Open at Login. Check Login Items in System Settings."
         }
     }
@@ -98,7 +98,7 @@ struct LoginItemControl: View {
             set: { value in Task { await login.setEnabled(value) } }
         ))
         .disabled(login.changing || login.status == .requiresApproval)
-        .help("Start Calendar Bridge automatically when you sign in to this Mac.")
+        .help("Start Syncalo automatically when you sign in to this Mac.")
     }
 
     private var settings: some View {

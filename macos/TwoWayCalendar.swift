@@ -155,9 +155,7 @@ struct CalendarDates {
 
 extension CalendarMirror {
     func dataURL(_ filename: String) throws -> URL {
-        let folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                                 appropriateFor: nil, create: false)
-        return folder.appendingPathComponent("Outlook Calendar Bridge/state").appendingPathComponent(filename)
+        SupportFolder.url.appendingPathComponent("state").appendingPathComponent(filename)
     }
 
     private func writePrivate<T: Encodable>(_ value: T, to name: String) throws {

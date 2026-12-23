@@ -22,7 +22,7 @@ enum BridgeProcessError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .helperUnavailable:
-            return "Download Calendar Bridge again to restore its setup files."
+            return "Download Syncalo again to restore its setup files."
         case .adminApprovalRequired:
             return "Microsoft requires approval from your Microsoft 365 administrator. Use the approval instructions in setup."
         case .signInRequired:
@@ -127,7 +127,7 @@ struct BridgeProcess {
         }
         if ["refresh", "sync-two-way", "sync-busy", "preview-busy"].contains(operation ?? "") {
             if message.contains("timed out") {
-                return .failed("Outlook did not respond in time. The bridge will retry automatically.")
+                return .failed("Outlook did not respond in time. Syncalo will retry automatically.")
             }
             if ["interaction_required", "login_required", "invalid_grant", "aadsts50058", "aadsts50076",
                 "aadsts50079", "aadsts50173", "aadsts70043", "aadsts700082"].contains(where: message.contains) {
@@ -142,7 +142,7 @@ struct BridgeProcess {
 
     private static func failureMessage(for operation: String?, message: String) -> String {
         if message.contains("saved sync records could not be read") {
-            return "The bridge couldn’t read its saved records on this Mac. Restore ~/Library/Application Support/Outlook Calendar Bridge/state from a backup, then try again."
+            return "Syncalo couldn’t read its saved records on this Mac. Restore ~/Library/Application Support/\(SupportFolder.name)/state from a backup, then try again."
         }
         if operation == "preview-busy" {
             return "Outlook could not prepare the preview. Check your connection and try again."
@@ -172,7 +172,7 @@ struct BridgeProcess {
             return "Microsoft has not confirmed write access for this account. After approval, click Enable Two-Way Sync again."
         }
         if message.contains("timed out") {
-            return "Outlook took too long to respond. The bridge will retry automatically."
+            return "Outlook took too long to respond. Syncalo will retry automatically."
         }
         if operation == "set-busy-sources" {
             return "Microsoft could not confirm calendar write access. Check your sign-in and choose Save again."
@@ -248,15 +248,27 @@ private final class BridgeModel: ObservableObject {
     @Published private var approvalReminder: ApprovalReminder?
     @Published private(set) var checks: [ConnectionStep: CheckResult] = [:]
     @Published private(set) var pendingProbe: ConnectionProbe?
-    @Published private(set) var lastTestDate = UserDefaults.standard.dictionary(forKey: "lastConnectionTest")?["date"] as? Date
+    @Published private(set) var lastTestDate: Date?
     private var launchTestWindow = ProcessInfo.processInfo.arguments.contains("--test-connection")
     private let approvalKey = "microsoftCalendarApproval"
     let runningFromInstaller: Bool
+    /// Two apps writing the same calendar could duplicate its events. Syncalo waits for Calendar Bridge to quit.
+    @Published private(set) var previousRunning = false
+    private var resuming = false
 
     init() {
         let bundle = Bundle.main.bundleURL
         let readOnly = try? bundle.resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly
         runningFromInstaller = Self.isInstallerLocation(bundle, readOnly: readOnly)
+        guard !runningFromInstaller else { return }
+        previousRunning = !PreviousInstall.copies.isEmpty
+        if !previousRunning { loadSettings() }
+    }
+
+    private func loadSettings() {
+        PreviousInstall.carryOver()
+        alerts.reload()
+        lastTestDate = UserDefaults.standard.dictionary(forKey: "lastConnectionTest")?["date"] as? Date
         if let data = UserDefaults.standard.data(forKey: approvalKey),
            let saved = try? JSONDecoder().decode(ApprovalReminder.self, from: data) {
             approvalReminder = saved
@@ -265,6 +277,47 @@ private final class BridgeModel: ObservableObject {
         do { phone = try mirror.phoneState() }
         catch { phoneError = "The iPhone calendar settings could not be read on this Mac." }
         if phoneError == nil { phoneError = UserDefaults.standard.string(forKey: "lastPhoneSyncError") }
+    }
+
+    func previousLaunched() {
+        guard !runningFromInstaller, !PreviousInstall.copies.isEmpty else { return }
+        previousRunning = true
+    }
+
+    /// Runs when Calendar Bridge quits, whether Syncalo asked it to or the user did.
+    func previousQuit() async {
+        guard previousRunning, !resuming, PreviousInstall.copies.isEmpty else { return }
+        guard refreshLoop != nil else {
+            previousRunning = false
+            loadSettings()
+            await start(atLogin: false)
+            return
+        }
+        resuming = true
+        defer { resuming = false }
+        // Let work that began before Calendar Bridge opened finish first.
+        while notice != nil { try? await Task.sleep(for: .milliseconds(250)) }
+        // The account, its calendars and every choice may have changed there.
+        clearAccount()
+        loadSettings()
+        do {
+            try await loadAccount()
+            if connected { calendar = mirror.summary }
+            else {
+                // Disconnected there. Finish the same cleanup here.
+                mirror.forgetBinding()
+                try? process.signIn.forget()
+            }
+        } catch { report(error) }
+        guard PreviousInstall.copies.isEmpty else { return }
+        previousRunning = false
+        if connected && mirror.hasAccess { await refresh() }
+    }
+
+    func replacePrevious() async -> Bool {
+        guard await PreviousInstall.quit() else { return false }
+        Task { await previousQuit() }
+        return true
     }
 
     static func isInstallerLocation(_ bundle: URL, readOnly: Bool?) -> Bool {
@@ -300,6 +353,7 @@ private final class BridgeModel: ObservableObject {
     }
 
     var statusTitle: String {
+        if previousRunning { return "Calendar Bridge is still running" }
         if disconnecting { return "Finishing disconnect" }
         if error != nil { return "Sync needs attention" }
         if requiredApproval == .view || (requiredApproval == .edit && twoWay) { return "Microsoft needs admin approval" }
@@ -336,17 +390,17 @@ private final class BridgeModel: ObservableObject {
 
     /// Drives the menu bar icon. A single missed refresh retries by itself and stays quiet.
     var needsAttention: Bool {
-        connected && !disconnecting && (stopped || needsReconnect || !issues.isEmpty || busyStatus?.needsAttention == true)
+        previousRunning || connected && !disconnecting && (stopped || needsReconnect || !issues.isEmpty || busyStatus?.needsAttention == true)
     }
 
     var stoppedReason: String {
         if needsReconnect { return "Microsoft needs you to sign in again. New meetings and personal time aren’t syncing." }
-        if lostCalendarAccess { return "Calendar Bridge lost access to Apple Calendar. Allow Full Access in System Settings → Privacy & Security → Calendars." }
-        return "Your calendars haven’t synced for a while. Open Calendar Bridge to check the connection."
+        if lostCalendarAccess { return "Syncalo lost access to Apple Calendar. Allow Full Access in System Settings → Privacy & Security → Calendars." }
+        return "Your calendars haven’t synced for a while. Open Syncalo to check the connection."
     }
 
     private func checkHealth() {
-        guard connected, !disconnecting, mirror.binding != nil else { stopped = false; return }
+        guard connected, !disconnecting, !previousRunning, mirror.binding != nil else { stopped = false; return }
         var successes = [mirror.binding?.lastSync]
         if busySelection.mode != .off { successes.append(UserDefaults.standard.object(forKey: busySuccessKey) as? Date) }
         let health = SyncHealth(lastSuccess: successes.contains(where: { $0 == nil }) ? nil : successes.compactMap { $0 }.min(),
@@ -381,7 +435,7 @@ private final class BridgeModel: ObservableObject {
     }
 
     func start(atLogin: Bool) async {
-        guard !runningFromInstaller, refreshLoop == nil else { return }
+        guard !runningFromInstaller, !previousRunning, refreshLoop == nil else { return }
         updates.start()
         alerts.start()
         refreshLoop = Task { [weak self] in
@@ -389,6 +443,7 @@ private final class BridgeModel: ObservableObject {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(delay)) } catch { return }
                 guard let self else { return }
+                guard !self.previousRunning else { continue }
                 let started = Date()
                 if self.verifyingBusyChanges && Date().timeIntervalSince(self.lastRefreshAttempt) < 60 {
                     if self.notice == nil {
@@ -445,7 +500,7 @@ private final class BridgeModel: ObservableObject {
         guard notice == nil else { return }
         error = nil
         if runningFromInstaller {
-            error = "Move Calendar Bridge into Applications, then open it again."
+            error = "Move Syncalo into Applications, then open it again."
             return
         }
         let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -513,6 +568,7 @@ private final class BridgeModel: ObservableObject {
     }
 
     func refreshIfDue() async {
+        guard !previousRunning else { return }
         if disconnecting {
             if notice == nil && error == nil && !busyNeedsAttention { await disconnect() }
             return
@@ -530,6 +586,7 @@ private final class BridgeModel: ObservableObject {
     }
 
     func refresh(_ decision: SyncDecision? = nil) async {
+        guard !previousRunning else { return }
         if disconnecting { await disconnect(); return }
         guard notice == nil else { return }
         lastRefreshAttempt = Date()
@@ -649,7 +706,7 @@ private final class BridgeModel: ObservableObject {
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .seconds(15)) } catch { return }
                     guard let self else { return }
-                    if self.connected && !self.disconnecting && self.notice == nil && self.mirror.hasAccess { self.updatePhone() }
+                    if self.connected && !self.disconnecting && !self.previousRunning && self.notice == nil && self.mirror.hasAccess { self.updatePhone() }
                 }
             }
         }
@@ -770,7 +827,7 @@ private final class BridgeModel: ObservableObject {
         }
         self.error = error.localizedDescription
         let nsError = error as NSError
-        var diagnostic = ["phase": notice ?? "Starting bridge", "domain": nsError.domain,
+        var diagnostic = ["phase": notice ?? "Starting", "domain": nsError.domain,
                           "code": String(nsError.code)]
         if error is CalendarMirrorError || error is BridgeProcessError {
             diagnostic["message"] = error.localizedDescription
@@ -851,38 +908,43 @@ private final class BridgeModel: ObservableObject {
                         busySuccessKey] {
                 UserDefaults.standard.removeObject(forKey: key)
             }
-            connected = false
-            email = ""
-            accountKey = ""
-            disconnecting = false
-            busySelection = BusySelection()
-            busyStatus = nil
-            busyCleanup = false
-            busyError = nil
-            clearPreview()
-            overlaps = []
-            stopped = false
+            clearAccount()
             alerts.forget()
-            phone = nil
-            phoneError = nil
-            checks = [:]
-            lastTestDate = nil
-            pendingProbe = nil
-            calendar = nil
-            calendarHelp = nil
-            twoWay = false
-            twoWayError = nil
-            syncMessage = nil
-            waitingForSignIn = false
-            meetings = []
-            issues = []
             accountMessage = localOnly ? "Account forgotten. Calendar events were left in place." :
                 (kept == 0 ? "Disconnected. You can connect another account." :
                  "Disconnected. \(kept) changed or unverified copies were left on this Mac.")
             if login.enabled {
-                accountMessage = (accountMessage ?? "") + " Remove Calendar Bridge from Login Items in System Settings."
+                accountMessage = (accountMessage ?? "") + " Remove Syncalo from Login Items in System Settings."
             }
         } catch { report(error) }
+    }
+
+    private func clearAccount() {
+        connected = false
+        email = ""
+        accountKey = ""
+        disconnecting = false
+        busySelection = BusySelection()
+        busyStatus = nil
+        busyCleanup = false
+        busyError = nil
+        clearPreview()
+        overlaps = []
+        stopped = false
+        phone = nil
+        phoneError = nil
+        checks = [:]
+        lastTestDate = nil
+        pendingProbe = nil
+        calendar = nil
+        calendarHelp = nil
+        twoWay = false
+        twoWayError = nil
+        syncMessage = nil
+        waitingForSignIn = false
+        meetings = []
+        issues = []
+        error = nil
     }
 
     private func cleanProbe(_ probe: ConnectionProbe) async throws {
@@ -912,7 +974,7 @@ private final class BridgeModel: ObservableObject {
         }
         let access = mirror.hasAccess
         checks[.calendar] = access ? .init(.passed, "Full Calendar access is on.")
-            : .init(.action, "Allow full Calendar access for the bridge, then run the test again.")
+            : .init(.action, "Allow full Calendar access for Syncalo, then run the test again.")
         checks[.microsoft] = .init(.running, "Reading your primary calendar from Microsoft…")
         var checkedAvailability = false
         do {
@@ -1033,7 +1095,7 @@ private struct SetupView: View {
             }
 
             if model.disconnecting {
-                Text(model.accountMessage ?? "The bridge is removing upcoming Busy blocks and calendar copies. You can leave this window open or return later.")
+                Text(model.accountMessage ?? "Syncalo is removing upcoming Busy blocks and calendar copies. You can leave this window open or return later.")
                     .fixedSize(horizontal: false, vertical: true)
                 if let notice = model.notice { ProgressView(notice).controlSize(.small) }
                 HStack {
@@ -1078,7 +1140,7 @@ private struct SetupView: View {
                         .buttonStyle(.borderedProminent)
                         .disabled(model.notice != nil)
                 } else {
-                    Text("Choose Allow Full Access when macOS asks. The bridge uses it to update its own On My Mac calendar.")
+                    Text("Choose Allow Full Access when macOS asks. Syncalo uses it to update its own On My Mac calendar.")
                         .fixedSize(horizontal: false, vertical: true)
                     Button("Enable Calendar Sync") { Task { await model.enableCalendar() } }
                         .buttonStyle(.borderedProminent)
@@ -1250,7 +1312,7 @@ private struct AccountSettingsView: View {
         var detail: String {
             switch self {
             case .stop: return "Outlook will replace any unsynced edits to linked events. Save pending edits first. Private Busy time will keep syncing."
-            case .disconnect: return "Remove upcoming Busy blocks created by the bridge, its iCloud copies and unchanged Mac copies. The bridge clears its local account data. Original calendar events stay in place. You can connect another account afterward."
+            case .disconnect: return "Remove upcoming Busy blocks created by Syncalo, its iCloud copies and unchanged Mac copies. Syncalo clears its local account data. Original calendar events stay in place. You can connect another account afterward."
             case .forget: return "Use only if you lost access. This erases local settings and tracking records. All calendar copies and Busy blocks stay in place. Remove calendar copies manually. If you connect this account again, Outlook Availability can take over the Busy blocks."
             }
         }
@@ -1369,7 +1431,7 @@ private struct BusySettingsView: View {
                     Text(allDayHint).font(.callout).foregroundStyle(.secondary)
                 }
                 Toggle("Include timed events marked Free", isOn: $includeFree)
-                Text("Covers the next year. The bridge skips invitations you declined and time already booked in Outlook.")
+                Text("Covers the next year. Syncalo skips invitations you declined and time already booked in Outlook.")
                     .font(.callout).foregroundStyle(.secondary)
                 Divider()
                 if let preview = model.preview, preview.selection == draft {
@@ -1384,16 +1446,16 @@ private struct BusySettingsView: View {
                 }
                 if !changed, let earlier = model.busyStatus?.earlier, earlier > 0 {
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("Outlook has \(earlier) Busy \(earlier == 1 ? "block" : "blocks") from another Mac or an earlier setup. If the bridge no longer runs there, take over to keep them up to date from this Mac.")
+                        Text("Outlook has \(earlier) Busy \(earlier == 1 ? "block" : "blocks") from another Mac or an earlier setup. If neither Syncalo nor Calendar Bridge still runs there, take over to keep them up to date from this Mac.")
                             .font(.callout)
                         Button("Take Over…") { confirmTakeOver = true }
-                            .confirmationDialog("Has the bridge stopped running on your other Macs?", isPresented: $confirmTakeOver) {
+                            .confirmationDialog("Have Syncalo and Calendar Bridge stopped running on your other Macs?", isPresented: $confirmTakeOver) {
                                 Button("Take Over Busy Blocks") { Task { await model.takeOverBusyBlocks() } }
                             }
                     }
                 }
             } else if model.busySelection.mode != .off {
-                Text("Saving Off removes the bridge’s upcoming Busy blocks from Outlook.").font(.callout)
+                Text("Saving Off removes Syncalo’s upcoming Busy blocks from Outlook.").font(.callout)
             }
             if let message = (mode == .off ? nil : selectionError) ?? model.busyError {
                 Label(message, systemImage: "exclamationmark.circle").font(.callout)
@@ -1545,7 +1607,7 @@ private struct PhoneSettingsView: View {
             switch selection {
             case .off:
                 if let phone = model.phone, phone.mode != .off {
-                    Text("Saving Off removes bridge-created events from the current iCloud calendar. To hide them on just your iPhone, uncheck **\(phone.displayTitle ?? phone.setupName)** in **Calendar → Calendars** on the phone.")
+                    Text("Saving Off removes the events Syncalo created in the current iCloud calendar. To hide them on just your iPhone, uncheck **\(phone.displayTitle ?? phone.setupName)** in **Calendar → Calendars** on the phone.")
                 }
             case .busy:
                 Text("Each occupied time appears in iCloud as **Busy** with its Outlook reminder. Use Outlook for meeting details and invitations.")
@@ -1572,7 +1634,7 @@ private struct PhoneSettingsView: View {
                         Text("\(phone.items.count) copies read back on this Mac · \(date.formatted(date: .abbreviated, time: .shortened))")
                             .font(.callout).foregroundStyle(.secondary)
                     }
-                    Text("On iPhone, open **Calendar → Calendars**. If another calendar shows the same meetings by name, keep it checked and uncheck **\(phone.displayTitle ?? phone.setupName)** under **iCloud**. If you rely on the bridge, keep its calendar checked. Tap **Done**.")
+                    Text("On iPhone, open **Calendar → Calendars**. If another calendar shows the same meetings by name, keep it checked and uncheck **\(phone.displayTitle ?? phone.setupName)** under **iCloud**. If you rely on Syncalo, keep its calendar checked. Tap **Done**.")
                     Text("On this Mac, choose **View → Show Calendar List** in Calendar. Keep **Outlook (On My Mac)** checked and uncheck **\(phone.displayTitle ?? phone.setupName)** under **iCloud**.")
                         .font(.callout)
                     Button("Open Calendar on Mac") { model.openCalendar() }
@@ -1580,10 +1642,10 @@ private struct PhoneSettingsView: View {
             }
             if !(model.phone?.previous ?? []).isEmpty {
                 Text("Earlier copies are paused. If **Outlook (iPhone)** is listed in the Mac sidebar, uncheck it too.").font(.callout)
-                Button("Remove Previous Bridge Copies…") { confirmCleanup = true }
+                Button("Remove Previous Syncalo Copies…") { confirmCleanup = true }
                     .disabled(model.notice != nil)
-                    .confirmationDialog("Remove bridge-created events from the previous calendar?", isPresented: $confirmCleanup) {
-                        Button("Remove Previous Bridge Copies", role: .destructive) { model.updatePhone(action: .removePrevious) }
+                    .confirmationDialog("Remove the events Syncalo created in the previous calendar?", isPresented: $confirmCleanup) {
+                        Button("Remove Previous Syncalo Copies", role: .destructive) { model.updatePhone(action: .removePrevious) }
                     }
             }
             if let error = model.phoneError { Label(error, systemImage: "exclamationmark.circle") }
@@ -1613,11 +1675,54 @@ private struct PhoneSettingsView: View {
     }
 }
 
+private struct MainView: View {
+    @ObservedObject var model: BridgeModel
+
+    var body: some View {
+        if model.previousRunning { PreviousAppView(model: model) } else { SetupView(model: model) }
+    }
+}
+
+private struct PreviousAppView: View {
+    @ObservedObject var model: BridgeModel
+    @State private var quitting = false
+    @State private var failed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Calendar Bridge is still running").font(.title2.bold())
+            Text("Syncalo is the new name for Calendar Bridge. Only one of them can sync your calendars, so Syncalo is waiting.")
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Your account, calendars and Busy blocks carry over. Afterward, move Calendar Bridge from Applications to the Trash so it doesn’t open again.")
+                .fixedSize(horizontal: false, vertical: true)
+            if failed {
+                Text("Calendar Bridge didn’t quit. Choose Quit Calendar Bridge from its menu bar icon.")
+                    .foregroundStyle(Color.orange).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Button("Quit It and Continue") {
+                    quitting = true
+                    Task {
+                        failed = await !model.replacePrevious()
+                        quitting = false
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                Button("Quit Syncalo") { NSApp.terminate(nil) }
+                if quitting { ProgressView().controlSize(.small) }
+            }
+            .disabled(quitting)
+        }
+        .padding(24).frame(width: 465)
+    }
+}
+
 private struct InstallView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Move the bridge to Applications").font(.title2.bold())
-            Text("In the downloaded disk image, drag **Calendar Bridge** onto **Applications**. Open the copy in Applications to connect your work calendar.")
+            Text("Move Syncalo to Applications").font(.title2.bold())
+            Text("In the downloaded disk image, drag **Syncalo** onto **Applications**. Open the copy in Applications to connect your work calendar.")
                 .fixedSize(horizontal: false, vertical: true)
             Button("Return to Finder") {
                 let bundle = Bundle.main.bundleURL
@@ -1747,10 +1852,10 @@ private struct BridgeMenu: View {
         if !model.overlaps.isEmpty { Text(model.overlapSummary) }
         Divider()
         Button("Sync Now") { Task { await model.refresh() } }
-            .disabled(model.calendar == nil || model.notice != nil)
-        ConnectionTestButton(model: model)
+            .disabled(model.calendar == nil || model.notice != nil || model.previousRunning)
+        ConnectionTestButton(model: model).disabled(model.previousRunning)
         Button("Open Apple Calendar") { model.openCalendar() }
-        Button("Open Calendar Bridge…") {
+        Button("Open Syncalo…") {
             openWindow(id: "setup")
             NSApp.activate(ignoringOtherApps: true)
         }
@@ -1759,7 +1864,7 @@ private struct BridgeMenu: View {
             LoginItemControl(login: model.login, inMenu: true)
         }
         Divider()
-        Button("Quit Calendar Bridge") { NSApp.terminate(nil) }
+        Button("Quit Syncalo") { NSApp.terminate(nil) }
     }
 }
 
@@ -1767,7 +1872,7 @@ private struct BridgeMenuIcon: View {
     @ObservedObject var model: BridgeModel
 
     var body: some View {
-        Label(model.needsAttention ? "Calendar Bridge needs attention" : "Calendar Bridge",
+        Label(model.needsAttention ? "Syncalo needs attention" : "Syncalo",
               systemImage: model.needsAttention ? "calendar.badge.exclamationmark" : "calendar.badge.clock")
     }
 }
@@ -1881,6 +1986,8 @@ private final class BridgeAppDelegate: NSObject, NSApplicationDelegate {
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self, selector: #selector(refreshOnWake), name: NSWorkspace.didWakeNotification, object: nil)
         workspace.addObserver(self, selector: #selector(appActivated(_:)), name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(appLaunched(_:)), name: NSWorkspace.didLaunchApplicationNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(appQuit(_:)), name: NSWorkspace.didTerminateApplicationNotification, object: nil)
         let atLogin = LoginItem.isLoginLaunch(NSAppleEventManager.shared().currentAppleEvent)
         Task { await model.start(atLogin: atLogin) }
     }
@@ -1891,6 +1998,19 @@ private final class BridgeAppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func refreshOnWake() {
         Task { await model.woke() }
+    }
+
+    private func isPrevious(_ notification: Notification) -> Bool {
+        let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        return app?.bundleIdentifier == PreviousInstall.bundleID
+    }
+
+    @objc private func appLaunched(_ notification: Notification) {
+        if isPrevious(notification) { model.previousLaunched() }
+    }
+
+    @objc private func appQuit(_ notification: Notification) {
+        if isPrevious(notification) { Task { if await PreviousInstall.gone() { await model.previousQuit() } } }
     }
 
     @objc private func appActivated(_ notification: Notification) {
@@ -1907,13 +2027,13 @@ private final class BridgeAppDelegate: NSObject, NSApplicationDelegate {
 #if !BRIDGE_TESTS
 @main
 #endif
-struct OutlookCalendarBridgeApp: App {
+struct SyncaloApp: App {
     @NSApplicationDelegateAdaptor(BridgeAppDelegate.self) private var delegate
 
     var body: some Scene {
-        Window("Calendar Bridge", id: "setup") {
+        Window("Syncalo", id: "setup") {
             if delegate.model.runningFromInstaller { InstallView() }
-            else { SetupView(model: delegate.model) }
+            else { MainView(model: delegate.model) }
         }
         .windowResizability(.contentSize)
         Window("Test My Connection", id: "connection-test") {

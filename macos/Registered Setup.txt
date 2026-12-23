@@ -1,6 +1,6 @@
-Calendar Bridge
+Syncalo
 
-1. Drag Calendar Bridge into Applications, then open it from there.
+1. Drag Syncalo into Applications, then open it from there.
 2. Enter your primary Microsoft 365 work or school email. Choose Connect
    Outlook and use the same work account in Microsoft's sign-in window.
 3. Check the app name and publisher against your invitation. If your
@@ -8,8 +8,8 @@ Calendar Bridge
 4. Choose Allow Full Access when your Mac asks about Calendar. Check for
    Outlook (On My Mac) in Apple Calendar and run Test My Connection.
 
-To start syncing automatically, turn on Open at Login in Calendar
-Bridge. If macOS needs approval, click Open Login Items.
+To start syncing automatically, turn on Open at Login in Syncalo. If macOS
+needs approval, click Open Login Items.
 Close the window to keep syncing. Quitting the app stops sync.
 
 To protect personal time, open Outlook Availability. Try Choose calendars
@@ -24,4 +24,4 @@ off. Use one copy per device. Keep your Mac awake to sync changes.
 
 Open Privacy, terms and updates for release information. Use Account →
 Disconnect and wait for cleanup to finish before switching accounts or
-removing Calendar Bridge.
+removing Syncalo.

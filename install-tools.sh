@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 umask 077
-install_directory=${1:-"$HOME/Library/Application Support/Outlook Calendar Bridge"}
+install_directory=${1:-"$HOME/Library/Application Support/Syncalo"}
 mkdir -p -- "$install_directory"
 cd -- "$install_directory"
 mkdir -p tools

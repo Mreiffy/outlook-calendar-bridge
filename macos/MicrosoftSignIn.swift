@@ -9,8 +9,8 @@ import Security
 enum MicrosoftApp {
     static var clientID: String? { Bundle.main.object(forInfoDictionaryKey: "BridgeClientID") as? String }
     static var registered: Bool { clientID != nil }
-    static var name: String { registered ? "Calendar Bridge" : "Microsoft Graph Command Line Tools" }
-    static var scheme: String { "msauth." + (Bundle.main.bundleIdentifier ?? "local.outlook-calendar-bridge.app") }
+    static var name: String { registered ? "Syncalo" : "Microsoft Graph Command Line Tools" }
+    static var scheme: String { "msauth." + (Bundle.main.bundleIdentifier ?? "app.syncalo.mac") }
     static var redirect: String { scheme + "://auth" }
 
     static func encoded(_ data: Data) -> String {
@@ -54,7 +54,7 @@ private struct SignInStore {
     let email: String
     private var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: "Calendar Bridge Microsoft sign-in " + id,
+         kSecAttrService as String: "Syncalo Microsoft sign-in " + id,
          kSecAttrAccount as String: MicrosoftApp.challenge(email.lowercased())]
     }
     private var failure: SessionProblem { SessionProblem("Unable to update this account in Mac Keychain. Unlock the login keychain and try again.") }

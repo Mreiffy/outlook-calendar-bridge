@@ -13,11 +13,12 @@ struct CommunityRelease: Decodable {
         let state: String
     }
 
+    // GitHub redirects this address if the repository is renamed.
     static let home = "https://github.com/Mreiffy/outlook-calendar-bridge"
     static func latest(in releases: [CommunityRelease], installed: String) -> String? {
         releases.compactMap { release -> String? in
             guard !release.draft, release.tag_name.range(of: #"^v[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil,
-                  release.assets.contains(where: { $0.name == "Calendar-Bridge.dmg" && $0.state == "uploaded" }) else { return nil }
+                  release.assets.contains(where: { $0.name == "Syncalo.dmg" && $0.state == "uploaded" }) else { return nil }
             let version = String(release.tag_name.dropFirst())
             return version.compare(installed, options: .numeric) == .orderedDescending ? version : nil
         }.max { $0.compare($1, options: .numeric) == .orderedAscending }
@@ -73,7 +74,7 @@ final class UpdateService: ObservableObject {
                 let session = URLSession(configuration: .ephemeral)
                 defer { session.finishTasksAndInvalidate() }
                 var request = URLRequest(url: url, timeoutInterval: 20)
-                request.setValue("Calendar-Bridge", forHTTPHeaderField: "User-Agent")
+                request.setValue("Syncalo", forHTTPHeaderField: "User-Agent")
                 let (data, response) = try await session.data(for: request)
                 guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
                 let releases = try JSONDecoder().decode([CommunityRelease].self, from: data)
@@ -91,7 +92,7 @@ struct UpdateControls: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Calendar Bridge \(UpdateService.version)").font(.headline)
+                Text("Syncalo \(UpdateService.version)").font(.headline)
                 Spacer()
                 Button(service.checking ? "Checking…" : "Check for Updates") { service.check() }.disabled(service.checking)
             }
@@ -117,7 +118,7 @@ struct AboutSettingsView: View {
             UpdateControls(service: service)
             Divider()
             Label("Your calendar data", systemImage: "lock").font(.headline)
-            Text("The bridge syncs directly with Microsoft. It stores a local calendar copy on this Mac. If you turn on the iPhone copy, the selected details also go to iCloud.").fixedSize(horizontal: false, vertical: true)
+            Text("Syncalo syncs directly with Microsoft. It stores a local calendar copy on this Mac. If you turn on the iPhone copy, the selected details also go to iCloud.").fixedSize(horizontal: false, vertical: true)
             Text("Private availability sends times to Outlook as Busy. Keep your Mac awake for new changes to sync.").fixedSize(horizontal: false, vertical: true)
             HStack {
                 ForEach(["Privacy", "Terms"], id: \.self) { document in

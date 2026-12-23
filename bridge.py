@@ -22,7 +22,15 @@ import delta_sync
 import direct_graph
 
 RESOURCES = Path(__file__).resolve().parent
-SUPPORT = Path.home() / "Library" / "Application Support" / "Outlook Calendar Bridge"
+
+
+def support_folder(library):
+    """Stay with the folder an earlier release created. Moving it could strand Busy blocks in Outlook."""
+    current, earlier = library / "Syncalo", library / "Outlook Calendar Bridge"
+    return earlier if earlier.is_dir() and not current.is_dir() else current
+
+
+SUPPORT = support_folder(Path.home() / "Library" / "Application Support")
 TOOLS = SUPPORT / "tools"
 STATE = SUPPORT / "state"
 CONFIG = STATE / "config.json"
@@ -61,7 +69,7 @@ def write_json(path, value):
 
 def config():
     if not CONFIG.exists():
-        raise BridgeError("Open Outlook Calendar Bridge to connect your account.")
+        raise BridgeError("Open Syncalo to connect your account.")
     return read_json(CONFIG)
 
 
@@ -606,7 +614,7 @@ def run_connection_test(args):
                 if matches:
                     test["remoteID"] = matches[0]
             if not test.get("remoteID"):
-                body = {"transactionId": token, "subject": "Calendar Bridge connection test",
+                body = {"transactionId": token, "subject": "Syncalo connection test",
                         "isReminderOn": False, "showAs": "free",
                         "start": {"dateTime": start.strftime("%Y-%m-%dT%H:%M:%S"), "timeZone": "UTC"},
                         "end": {"dateTime": end.strftime("%Y-%m-%dT%H:%M:%S"), "timeZone": "UTC"}}
