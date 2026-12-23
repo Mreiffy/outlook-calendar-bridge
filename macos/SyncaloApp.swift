@@ -254,6 +254,7 @@ private final class BridgeModel: ObservableObject {
     let runningFromInstaller: Bool
     /// Two apps writing the same calendar could duplicate its events. Syncalo waits for Calendar Bridge to quit.
     @Published private(set) var previousRunning = false
+    private var resuming = false
 
     init() {
         let bundle = Bundle.main.bundleURL
@@ -285,10 +286,32 @@ private final class BridgeModel: ObservableObject {
 
     /// Runs when Calendar Bridge quits, whether Syncalo asked it to or the user did.
     func previousQuit() async {
-        guard previousRunning, PreviousInstall.copies.isEmpty else { return }
-        previousRunning = false
+        guard previousRunning, !resuming, PreviousInstall.copies.isEmpty else { return }
+        guard refreshLoop != nil else {
+            previousRunning = false
+            loadSettings()
+            await start(atLogin: false)
+            return
+        }
+        resuming = true
+        defer { resuming = false }
+        // Let work that began before Calendar Bridge opened finish first.
+        while notice != nil { try? await Task.sleep(for: .milliseconds(250)) }
+        // The account, its calendars and every choice may have changed there.
+        clearAccount()
         loadSettings()
-        if refreshLoop == nil { await start(atLogin: false) } else { await refreshIfDue() }
+        do {
+            try await loadAccount()
+            if connected { calendar = mirror.summary }
+            else {
+                // Disconnected there. Finish the same cleanup here.
+                mirror.forgetBinding()
+                try? process.signIn.forget()
+            }
+        } catch { report(error) }
+        guard PreviousInstall.copies.isEmpty else { return }
+        previousRunning = false
+        if connected && mirror.hasAccess { await refresh() }
     }
 
     func replacePrevious() async -> Bool {
@@ -683,7 +706,7 @@ private final class BridgeModel: ObservableObject {
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .seconds(15)) } catch { return }
                     guard let self else { return }
-                    if self.connected && !self.disconnecting && self.notice == nil && self.mirror.hasAccess { self.updatePhone() }
+                    if self.connected && !self.disconnecting && !self.previousRunning && self.notice == nil && self.mirror.hasAccess { self.updatePhone() }
                 }
             }
         }
@@ -885,31 +908,8 @@ private final class BridgeModel: ObservableObject {
                         busySuccessKey] {
                 UserDefaults.standard.removeObject(forKey: key)
             }
-            connected = false
-            email = ""
-            accountKey = ""
-            disconnecting = false
-            busySelection = BusySelection()
-            busyStatus = nil
-            busyCleanup = false
-            busyError = nil
-            clearPreview()
-            overlaps = []
-            stopped = false
+            clearAccount()
             alerts.forget()
-            phone = nil
-            phoneError = nil
-            checks = [:]
-            lastTestDate = nil
-            pendingProbe = nil
-            calendar = nil
-            calendarHelp = nil
-            twoWay = false
-            twoWayError = nil
-            syncMessage = nil
-            waitingForSignIn = false
-            meetings = []
-            issues = []
             accountMessage = localOnly ? "Account forgotten. Calendar events were left in place." :
                 (kept == 0 ? "Disconnected. You can connect another account." :
                  "Disconnected. \(kept) changed or unverified copies were left on this Mac.")
@@ -917,6 +917,34 @@ private final class BridgeModel: ObservableObject {
                 accountMessage = (accountMessage ?? "") + " Remove Syncalo from Login Items in System Settings."
             }
         } catch { report(error) }
+    }
+
+    private func clearAccount() {
+        connected = false
+        email = ""
+        accountKey = ""
+        disconnecting = false
+        busySelection = BusySelection()
+        busyStatus = nil
+        busyCleanup = false
+        busyError = nil
+        clearPreview()
+        overlaps = []
+        stopped = false
+        phone = nil
+        phoneError = nil
+        checks = [:]
+        lastTestDate = nil
+        pendingProbe = nil
+        calendar = nil
+        calendarHelp = nil
+        twoWay = false
+        twoWayError = nil
+        syncMessage = nil
+        waitingForSignIn = false
+        meetings = []
+        issues = []
+        error = nil
     }
 
     private func cleanProbe(_ probe: ConnectionProbe) async throws {
