@@ -75,7 +75,7 @@ For the year ahead, the bridge reserves each occupied stretch as a private appoi
 | **Protect only certain hours** | Blocks time on the weekdays and hours you pick, in your Mac’s time zone. Evenings and weekends stay out of Outlook. Windows can run past midnight. |
 | **Travel time** | Adds up to two hours before and after each timed event. |
 | **Include all-day events** | Counts holidays, vacations and other all-day entries. |
-| **Include timed events marked Free** | Counts timed events whose Apple Calendar availability is Free. |
+| **Include timed events marked Free** | Counts timed events whose Apple Calendar availability is Free. Calendars stored On My Mac can’t record Free, so their timed events always count. |
 
 Both switches are off for new setups. If you already share availability, they stay on until you change them. Invitations you declined never block time. **All calendars** includes new calendars and subscriptions. To skip a particular calendar, use **Choose calendars**.
 
