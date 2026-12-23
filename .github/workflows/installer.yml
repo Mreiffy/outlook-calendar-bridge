@@ -1,0 +1,49 @@
+name: Installer
+# Builds the community disk image from a clean checkout. Publishing stays a manual step.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["release/**"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    env:
+      PYTHON_PKG: https://www.python.org/ftp/python/3.13.17/python-3.13.17-macos11.pkg
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install universal Python
+        run: |
+          curl --fail --silent --show-error --location --retry 2 "$PYTHON_PKG" -o "$RUNNER_TEMP/python.pkg"
+          pkgutil --check-signature "$RUNNER_TEMP/python.pkg" | tee "$RUNNER_TEMP/signature.txt"
+          grep -q 'Developer ID Installer: Python Software Foundation (BMM5U3QVKW)' "$RUNNER_TEMP/signature.txt"
+          sudo installer -pkg "$RUNNER_TEMP/python.pkg" -target /
+          /Library/Frameworks/Python.framework/Versions/3.13/bin/python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --quiet 'PyInstaller==6.22.3'
+      - name: Build
+        run: |
+          BRIDGE_ARCH=universal2 BUILD_PYTHON="$RUNNER_TEMP/venv/bin/python" ./macos/build.sh
+          BUILD_PYTHON="$RUNNER_TEMP/venv/bin/python" ./macos/test.sh
+      - name: Verify the disk image
+        run: |
+          mv dist/Calendar-Bridge-universal2.dmg dist/Calendar-Bridge.dmg
+          mount="$RUNNER_TEMP/image"
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mount" dist/Calendar-Bridge.dmg
+          app="$mount/Calendar Bridge.app"
+          codesign --verify --deep --strict "$app"
+          for binary in MacOS/OutlookCalendarBridge Helpers/bridge-helper; do
+            lipo "$app/Contents/$binary" -verify_arch arm64 x86_64
+          done
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"
+          HOME="$RUNNER_TEMP" "$app/Contents/Helpers/bridge-helper" status
+          ls "$mount"
+          hdiutil detach -quiet "$mount"
+          shasum -a 256 dist/Calendar-Bridge.dmg | tee dist/SHA256.txt
+      - uses: actions/upload-artifact@v5
+        with:
+          name: Calendar-Bridge
+          path: |
+            dist/Calendar-Bridge.dmg
+            dist/SHA256.txt
+          if-no-files-found: error
