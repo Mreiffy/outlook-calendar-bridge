@@ -20,6 +20,7 @@ fi
 notarize() {
   local submission="$1" target="$2"
   /usr/bin/xcrun notarytool submit "$submission" --keychain-profile "$notary_profile" \
+    ${NOTARY_KEYCHAIN:+--keychain "$NOTARY_KEYCHAIN"} \
     --wait --output-format plist > "$work/notary.plist"
   if [[ "$(/usr/libexec/PlistBuddy -c 'Print :status' "$work/notary.plist")" != Accepted ]]; then
     echo 'Apple did not accept the submission. Use its submission ID to inspect the notary log.' >&2
@@ -111,10 +112,12 @@ for size in 16 32 128 256 512; do
 done
 /usr/bin/iconutil -c icns "$iconset" -o "$bundle/Contents/Resources/AppIcon.icns"
 
+# The hardened runtime refuses Calendar access, without asking the user, unless the app declares it.
+entitlements="$source_root/macos/Syncalo.entitlements"
 if [[ -n "$identity" ]]; then
-  /usr/bin/codesign --force --options runtime --timestamp --sign "$identity" "$bundle"
+  /usr/bin/codesign --force --options runtime --timestamp --entitlements "$entitlements" --sign "$identity" "$bundle"
 else
-  /usr/bin/codesign --force --sign - "$bundle"
+  /usr/bin/codesign --force --entitlements "$entitlements" --sign - "$bundle"
 fi
 /usr/bin/codesign --verify --deep --strict "$bundle"
 if [[ -n "$notary_profile" ]]; then
@@ -132,6 +135,10 @@ ln -s /Applications "$work/disk/Applications"
 cp "$source_root/macos/Start Here.txt" "$work/disk/Start Here.txt"
 if [[ "$edition" != community ]]; then
   cp "$source_root/macos/Registered Setup.txt" "$work/disk/Start Here.txt"
+fi
+if [[ -n "$notary_profile" ]]; then
+  # Notarized copies open normally. Leave out the steps for an unverified developer.
+  /usr/bin/sed -i '' '/^If macOS says it cannot verify the developer/,$d' "$work/disk/Start Here.txt"
 fi
 /usr/bin/ditto "${copy_flags[@]}" "$bundle" "$work/disk/$name.app"
 if [[ -n "$notary_profile" ]]; then /usr/bin/xcrun stapler validate "$work/disk/$name.app"; fi

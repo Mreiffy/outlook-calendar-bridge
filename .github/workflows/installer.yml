@@ -32,6 +32,7 @@ jobs:
           hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mount" dist/Syncalo.dmg
           app="$mount/Syncalo.app"
           codesign --verify --deep --strict "$app"
+          codesign --display --entitlements - --xml "$app" | grep -q com.apple.security.personal-information.calendars
           for binary in MacOS/Syncalo Helpers/bridge-helper; do
             lipo "$app/Contents/$binary" -verify_arch arm64 x86_64
           done

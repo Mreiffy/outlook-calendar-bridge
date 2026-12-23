@@ -1,0 +1,92 @@
+name: Signed installer
+# Builds, signs and notarizes the disk image from main. Publishing stays a manual step.
+# The signing secrets belong to the "release" environment, which only main may use.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  signed:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    environment: release
+    timeout-minutes: 90
+    env:
+      PYTHON_PKG: https://www.python.org/ftp/python/3.13.17/python-3.13.17-macos11.pkg
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install universal Python
+        run: |
+          curl --fail --silent --show-error --location --retry 2 "$PYTHON_PKG" -o "$RUNNER_TEMP/python.pkg"
+          pkgutil --check-signature "$RUNNER_TEMP/python.pkg" | tee "$RUNNER_TEMP/signature.txt"
+          grep -q 'Developer ID Installer: Python Software Foundation (BMM5U3QVKW)' "$RUNNER_TEMP/signature.txt"
+          sudo installer -pkg "$RUNNER_TEMP/python.pkg" -target /
+          /Library/Frameworks/Python.framework/Versions/3.13/bin/python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --quiet 'PyInstaller==6.22.3'
+      - name: Test before the signing key is loaded
+        run: BUILD_PYTHON="$RUNNER_TEMP/venv/bin/python" ./macos/test.sh
+      - name: Load the signing identity
+        env:
+          CERTIFICATE: ${{ secrets.DEVELOPER_ID_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_PASSWORD }}
+          API_KEY: ${{ secrets.NOTARY_KEY }}
+          API_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          API_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: |
+          for name in CERTIFICATE CERTIFICATE_PASSWORD API_KEY API_KEY_ID API_ISSUER; do
+            [[ -n "${!name}" ]] || { echo "::error::A signing secret is missing from the release environment ($name)."; exit 1; }
+          done
+          umask 077
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(openssl rand -hex 24)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          curl --fail --silent --show-error --location https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$RUNNER_TEMP/apple.cer"
+          security import "$RUNNER_TEMP/apple.cer" -k "$keychain"
+          base64 --decode <<< "$CERTIFICATE" > "$RUNNER_TEMP/identity.p12"
+          security import "$RUNNER_TEMP/identity.p12" -k "$keychain" -f pkcs12 -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/identity.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
+          identity=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application: .*\)".*/\1/p' | head -1)
+          [[ -n "$identity" ]] || { echo '::error::The certificate is not a valid Developer ID Application identity.'; exit 1; }
+          printf '%s\n' "$API_KEY" > "$RUNNER_TEMP/notary.p8"
+          xcrun notarytool store-credentials syncalo --key "$RUNNER_TEMP/notary.p8" --key-id "$API_KEY_ID" --issuer "$API_ISSUER" --keychain "$keychain"
+          rm "$RUNNER_TEMP/notary.p8"
+          { echo "DEVELOPER_ID=$identity"; echo "NOTARY_PROFILE=syncalo"; echo "NOTARY_KEYCHAIN=$keychain"; } >> "$GITHUB_ENV"
+      - name: Build, sign and notarize
+        run: BRIDGE_ARCH=universal2 BUILD_PYTHON="$RUNNER_TEMP/venv/bin/python" ./macos/build.sh
+      - name: Remove the signing identity
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+      - name: Verify the disk image
+        run: |
+          mv dist/Syncalo-universal2.dmg dist/Syncalo.dmg
+          spctl --assess --type open --context context:primary-signature --verbose dist/Syncalo.dmg
+          mount="$RUNNER_TEMP/image"
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mount" dist/Syncalo.dmg
+          app="$mount/Syncalo.app"
+          codesign --verify --deep --strict "$app"
+          spctl --assess --type execute --verbose "$app"
+          xcrun stapler validate "$app"
+          codesign --display --entitlements - --xml "$app" | grep -q com.apple.security.personal-information.calendars
+          for binary in MacOS/Syncalo Helpers/bridge-helper; do
+            lipo "$app/Contents/$binary" -verify_arch arm64 x86_64
+            codesign --display --verbose=2 "$app/Contents/$binary" 2>&1 | grep 'flags=.*runtime'
+          done
+          # The frozen Python helper has to start under the hardened runtime too.
+          HOME="$RUNNER_TEMP" "$app/Contents/Helpers/bridge-helper" status
+          ls "$mount"
+          hdiutil detach -quiet "$mount"
+          shasum -a 256 dist/Syncalo.dmg | tee dist/SHA256.txt
+          # Calendar Bridge 0.8.0 and earlier look for this name when they check for updates.
+          cp dist/Syncalo.dmg dist/Calendar-Bridge.dmg
+      - uses: actions/upload-artifact@v5
+        with:
+          name: Syncalo-signed
+          path: |
+            dist/Syncalo.dmg
+            dist/Calendar-Bridge.dmg
+            dist/SHA256.txt
+          if-no-files-found: error
