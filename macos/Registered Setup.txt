@@ -13,10 +13,11 @@ Bridge. If macOS needs approval, click Open Login Items.
 Close the window to keep syncing. Quitting the app stops sync.
 
 To protect personal time, open Outlook Availability. Try Choose calendars
-with one calendar first. Check the result in Outlook Scheduling Assistant.
-All calendars includes subscriptions. Timed events marked Free still
-block time. To skip holidays and all-day vacations, turn off Include
-all-day events and click Save.
+with one calendar first and click Preview. After saving, check the result
+in Outlook Scheduling Assistant. All calendars includes subscriptions.
+You can limit blocking to working hours, add travel time, and choose
+whether all-day events and timed events marked Free count. Turn on
+Alerts to hear about overlaps and stopped sync.
 
 If your phone already displays your work calendar, leave Copy to iCloud
 off. Use one copy per device. Keep your Mac awake to sync changes.

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import copy
 import fcntl
 import hashlib
 import json
@@ -40,6 +41,9 @@ class BridgeError(Exception):
 def atomic_write(path, data):
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
         tmp.write(data)
+        # Receipts must survive a power loss. A half-written ledger would strand Busy blocks in Outlook.
+        tmp.flush()
+        os.fsync(tmp.fileno())
         tmp_path = Path(tmp.name)
     try:
         tmp_path.replace(path)
@@ -320,12 +324,37 @@ def busy_ledger(settings):
     return ledger
 
 
+def hours_rule(value):
+    if value is None:
+        return None
+    days, start, end = value["days"], value["start"], value["end"]
+    if (not days or any(type(d) is not int or not 1 <= d <= 7 for d in days)
+            or any(type(m) is not int for m in (start, end)) or not 0 <= start < 1440 or not 0 < end <= 1440 or start == end):
+        raise BridgeError("Check the protected hours in Outlook Availability.")
+    return {"days": sorted(set(days)), "start": start, "end": end}
+
+
+def hours_argument(text):
+    """Weekdays and minutes after midnight, such as 1,2,3,4,5@540-1080."""
+    match = re.fullmatch(r"([1-7](?:,[1-7])*)@([0-9]{1,4})-([0-9]{1,4})", text)
+    if not match:
+        raise argparse.ArgumentTypeError("Use weekdays and minutes, such as 1,2,3,4,5@540-1080.")
+    return {"days": [int(d) for d in match[1].split(",")], "start": int(match[2]), "end": int(match[3])}
+
+
 def busy_selection(selection):
     # Older active setups shared every event. Keep that behavior until the user saves a change.
-    include = selection.get("includeAllDay", selection["mode"] != "off")
-    if not isinstance(include, bool):
-        raise BridgeError("Check the all-day setting in Outlook Availability.")
-    return {**selection, "includeAllDay": include}
+    active = selection["mode"] != "off"
+    result = {**selection, "hours": hours_rule(selection.get("hours"))}
+    for rule in ("includeAllDay", "includeFree"):
+        result[rule] = selection.get(rule, active)
+        if not isinstance(result[rule], bool):
+            raise BridgeError("Check the event rules in Outlook Availability.")
+    for side in ("before", "after"):
+        result[side] = selection.get(side, 0)
+        if type(result[side]) is not int or not 0 <= result[side] <= 120:
+            raise BridgeError("Check the travel time in Outlook Availability.")
+    return result
 
 
 def set_busy_sources(args):
@@ -337,12 +366,16 @@ def set_busy_sources(args):
         ids = sorted(set(args.calendar))
         if (args.mode == "selected") != bool(ids) or any(not i for i in ids):
             raise BridgeError("Choose at least one Apple calendar.")
+        active = args.mode != "off"
+        selection = busy_selection({
+            "mode": args.mode, "calendars": ids, "includeAllDay": active and args.include_all_day,
+            "includeFree": active and args.include_free, "hours": args.hours if active else None,
+            "before": args.before if active else 0, "after": args.after if active else 0})
         if args.mode != "off":
             now = timestamp()
             # Verify delegated write consent and mailbox ownership without enabling ordinary two-way edits.
             graph_events(settings, not args.cached, now, now, changes=[], availability_only=True)
-        settings["busySelection"] = {"mode": args.mode, "calendars": ids,
-                                     "includeAllDay": args.mode != "off" and args.include_all_day}
+        settings["busySelection"] = selection
         write_json(CONFIG, settings)
 
 
@@ -361,7 +394,7 @@ def busy_row(row, owner, local_zone):
     else:
         start, end = (int(parse_date(row[field]).timestamp()) for field in ("start", "end"))
     return {"id": row["id"], "token": row.get("transactionId"),
-            "start": start, "end": end, "showAs": row.get("showAs"),
+            "start": start, "end": end, "showAs": row.get("showAs"), "allDay": bool(row.get("isAllDay")),
             "name": row.get("nameDigest") or availability.fingerprint(owner, row.get("subject") or ""),
             "uid": availability.fingerprint(owner, row.get("iCalUId")),
             "private": row.get("sensitivity") in ("private", "confidential", "personal"),
@@ -401,21 +434,62 @@ def capture_time(capture):
     return now
 
 
-def sync_busy(ticket, refresh=False):
+def outlook_uids(ledger, rows, now):
+    # Exchange and subscriptions can lag behind cancellations in Outlook.
+    # Retain only local digests to recognize those copies on later refreshes.
+    known = {uid: expiry for uid, expiry in ledger.get("outlookUIDs", {}).items() if expiry > now}
+    for row in rows:
+        uid = row.get("uid")
+        if uid and row["end"] > now:
+            known[uid] = max(known.get(uid, 0), row["end"] + 30 * availability.DAY)
+    return known
+
+
+def preview_busy(ticket):
+    """Show what a selection would do. Nothing is written to Outlook or to the saved records."""
+    ticket = str(UUID(ticket))
+    with (STATE / "sync.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        settings = config()
+        capture = read_json(STATE / f"busy-capture-{ticket}.json")
+        if capture["accountKey"] != account_key(settings):
+            raise BridgeError("The Outlook account changed. Reopen Outlook availability.")
+        capture["selection"] = busy_selection(capture["selection"])
+        now = capture_time(capture)
+        ledger = busy_ledger(settings)
+        holds = copy.deepcopy(ledger["holds"])
+        # Until availability is on, preview with the permission the user already granted.
+        writing = settings.get("busySelection", availability.OFF)["mode"] != "off" or bool(holds)
+        start, end = (datetime.fromtimestamp(capture[side], UTC).isoformat() for side in ("start", "end"))
+        raw = graph_request(settings, False, start, end, availability_only=writing)
+        now = capture_time(capture)
+        rows = [busy_row(r, capture["accountKey"], capture["zone"]) for r in raw if not r.get("isCancelled")]
+        known = outlook_uids(ledger, rows, now)
+        neutral = {key: expiry for key, expiry in ledger.get("appleNeutral", {}).items() if expiry > now}
+        originals, _ = availability.observed_holds(rows, copy.deepcopy(holds))
+        spans = availability.desired_spans(capture, originals, holds, now, known, dict(neutral))
+        changes, _ = availability.plan(capture, rows, holds, now, known, neutral)
+        return {"blocks": len(spans), "add": sum(c["op"] == "create" for c in changes),
+                "remove": sum(c["op"] == "delete" for c in changes),
+                "next": [{"start": a, "end": b} for a, b in spans[:5]]}
+
+
+def sync_busy(ticket, refresh=False, adopt=False):
     ticket = str(UUID(ticket))
     with (STATE / "sync.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         settings = config()
         owner = account_key(settings)
         capture = read_json(STATE / f"busy-capture-{ticket}.json")
+        capture["selection"] = busy_selection(capture["selection"])
         selection = busy_selection(settings.get("busySelection", availability.OFF))
-        if (capture["accountKey"] != owner or busy_selection(capture["selection"]) != selection
+        if (capture["accountKey"] != owner or capture["selection"] != selection
                 or selection["mode"] == "off" and capture["events"]):
             raise BridgeError("The availability selection changed. Refresh it before syncing.")
         now = capture_time(capture)
         ledger = busy_ledger(settings)
         holds = ledger["holds"]
-        if selection["mode"] != "off" or any(not h.get("retired") and h["end"] > now for h in holds.values()):
+        if adopt or selection["mode"] != "off" or any(not h.get("retired") and h["end"] > now for h in holds.values()):
             # The view-only mirror and availability can use the same paged calendarView.
             # Two-way reconciliation needs its own versions and a fresh read after edits.
             combined = refresh and not settings.get("two_way")
@@ -428,16 +502,12 @@ def sync_busy(ticket, refresh=False):
             raw = graph_events(settings, False, start, end, availability_only=True, include_mirror=combined)
             # The Mac may have slept during the download. Never publish a stale capture.
             now = capture_time(capture)
+            rows = [busy_row(r, owner, capture["zone"]) for r in raw if not r.get("isCancelled")]
+            if adopt:
+                availability.adopt(owner, rows, holds, now)
             if combined:
                 save_snapshot(settings, start, end, attempt, mirror_events(settings, raw, holds))
-            rows = [busy_row(r, owner, capture["zone"]) for r in raw if not r.get("isCancelled")]
-            # Exchange and subscriptions can lag behind cancellations in Outlook.
-            # Retain only local digests to recognize those copies on later refreshes.
-            known = {uid: expiry for uid, expiry in ledger.get("outlookUIDs", {}).items() if expiry > now}
-            for row in rows:
-                uid = row.get("uid")
-                if uid and row["end"] > now:
-                    known[uid] = max(known.get(uid, 0), row["end"] + 30 * availability.DAY)
+            known = outlook_uids(ledger, rows, now)
             ledger["outlookUIDs"] = known
             neutral = {key: expiry for key, expiry in ledger.get("appleNeutral", {}).items() if expiry > now}
             ledger["appleNeutral"] = neutral
@@ -447,7 +517,7 @@ def sync_busy(ticket, refresh=False):
                 status["refreshed"] = True
             publish_busy_changes(settings, start, end, ledger, changes, status)
         else:
-            status = {"blocks": 0, "confirmed": 0, "protected": 0, "pending": 0}
+            status = {"blocks": 0, "confirmed": 0, "protected": 0, "pending": 0, "earlier": 0, "overlaps": []}
         status["checked"] = timestamp()
         write_json(STATE / "busy-status.json", status)
         return status
@@ -768,10 +838,16 @@ def main():
     busy.add_argument("--mode", required=True, choices=("off", "all", "selected"))
     busy.add_argument("--calendar", action="append", default=[])
     busy.add_argument("--include-all-day", action="store_true", help="Also reserve time for all-day Apple events.")
+    busy.add_argument("--include-free", action="store_true", help="Also reserve time for events marked Free.")
+    busy.add_argument("--hours", type=hours_argument, help="Protect only these weekdays and minutes, such as 1,2,3,4,5@540-1080.")
+    busy.add_argument("--before", type=int, default=0, help="Minutes to reserve before each timed event.")
+    busy.add_argument("--after", type=int, default=0, help="Minutes to reserve after each timed event.")
     busy.add_argument("--cached", action="store_true")
     publish = commands.add_parser("sync-busy")
     publish.add_argument("--ticket", required=True)
     publish.add_argument("--refresh", action="store_true", help="Refresh the view-only mirror from the same read.")
+    publish.add_argument("--adopt", action="store_true", help="Manage Busy blocks left by an earlier installation.")
+    commands.add_parser("preview-busy").add_argument("--ticket", required=True)
     probe = commands.add_parser("connection-test")
     probe.add_argument("action", choices=("start", "push", "return", "remove", "finish"))
     probe.add_argument("--calendar", required=True)
@@ -819,7 +895,9 @@ def main():
     elif args.command == "set-busy-sources":
         set_busy_sources(args)
     elif args.command == "sync-busy":
-        print(json.dumps(sync_busy(args.ticket, refresh=args.refresh)))
+        print(json.dumps(sync_busy(args.ticket, refresh=args.refresh, adopt=args.adopt)))
+    elif args.command == "preview-busy":
+        print(json.dumps(preview_busy(args.ticket)))
     elif args.command == "retire-subscription":
         retire_subscription()
     else:
@@ -832,3 +910,6 @@ if __name__ == "__main__":
         main()
     except (BridgeError, OSError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))
+    except (ValueError, KeyError, TypeError):
+        # A traceback can quote file contents. Report the condition only.
+        sys.exit("The saved sync records could not be read.")

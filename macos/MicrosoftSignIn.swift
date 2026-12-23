@@ -145,7 +145,7 @@ final class MicrosoftSignIn: NSObject, ASWebAuthenticationPresentationContextPro
 
     func authorize(_ arguments: [String]) async throws -> Data? {
         guard let id = MicrosoftApp.clientID, let action = arguments.first,
-              ["connect", "refresh", "sync-busy", "sync-two-way", "set-busy-sources", "enable-two-way", "connection-test"].contains(action) else { return nil }
+              ["connect", "refresh", "sync-busy", "preview-busy", "sync-two-way", "set-busy-sources", "enable-two-way", "connection-test"].contains(action) else { return nil }
         if action == "set-busy-sources", arguments.contains("off") { return nil }
         let address = action == "connect" ? arguments.last ?? "" : email
         guard !address.isEmpty, UUID(uuidString: id) != nil else { throw BridgeProcessError.signInRequired }
