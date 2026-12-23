@@ -50,6 +50,7 @@ struct OverlapMemory: Codable, Equatable {
 final class SyncAlerts: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
     @Published private(set) var enabled = UserDefaults.standard.bool(forKey: "syncAlerts")
     @Published private(set) var blocked = false
+    @Published private(set) var asking = false
     private let preference = "syncAlerts"
     private let memoryKey = "reportedOverlaps"
     private let alertKey = "lastStoppedAlert"
@@ -58,23 +59,29 @@ final class SyncAlerts: NSObject, ObservableObject, UNUserNotificationCenterDele
 
     func start() {
         UNUserNotificationCenter.current().delegate = self
-        Task { await refresh() }
+        if enabled { Task { await askPermission() } }
     }
 
     func refresh() async {
-        guard enabled else { blocked = false; return }
+        guard enabled, !asking else { return }
         blocked = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .denied
     }
 
     func setEnabled(_ desired: Bool) async {
-        if desired {
-            // macOS asks once. A later change happens in System Settings.
-            let allowed = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
-            blocked = allowed != true
-        } else { blocked = false }
+        // Show the choice at once. macOS can wait a long time for an answer to its own prompt.
         enabled = desired
         UserDefaults.standard.set(desired, forKey: preference)
         UserDefaults.standard.removeObject(forKey: memoryKey)
+        if desired { await askPermission() } else { blocked = false }
+    }
+
+    // macOS asks once and then repeats the saved answer. A later change happens in System Settings.
+    private func askPermission() async {
+        guard !asking else { return }
+        asking = true
+        let allowed = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+        asking = false
+        blocked = enabled && allowed != true
     }
 
     func forget() {
@@ -127,6 +134,12 @@ final class SyncAlerts: NSObject, ObservableObject, UNUserNotificationCenterDele
 struct SyncAlertsControl: View {
     @ObservedObject var alerts: SyncAlerts
 
+    private var caption: String {
+        if alerts.enabled && alerts.asking { return "Choose Allow when macOS asks about notifications." }
+        if alerts.blocked { return "Allow notifications for Calendar Bridge in System Settings to receive alerts." }
+        return "Get a notification if sync stops, or if a work meeting lands on personal time."
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
@@ -143,8 +156,7 @@ struct SyncAlertsControl: View {
                     }
                 }
             }
-            Text(alerts.blocked ? "Allow notifications for Calendar Bridge in System Settings to receive alerts."
-                 : "Get a notification if sync stops, or if a work meeting lands on personal time.")
+            Text(caption)
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .onAppear { Task { await alerts.refresh() } }

@@ -57,7 +57,17 @@ struct LoginItemCheck {
         service.status = .notFound
         login.refresh()
         await login.setEnabled(true)
-        precondition(login.guidance != nil && !login.enabled && service.registrations == 3)
+        precondition(login.guidance != nil && !login.enabled && service.registrations == 4)
+
+        // A new installation starts as notFound. The switch has to work the first time.
+        let fresh = MockRegistration()
+        fresh.status = .notFound
+        let first = LoginItem(service: fresh)
+        precondition(!first.enabled && first.guidance == nil)
+        await first.setEnabled(false)
+        precondition(fresh.removals == 0 && first.guidance == nil)
+        await first.setEnabled(true)
+        precondition(first.enabled && first.guidance == nil && fresh.registrations == 1)
 
         let event = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEOpenApplication),
                                            targetDescriptor: nil, returnID: AEReturnID(kAutoGenerateReturnID),

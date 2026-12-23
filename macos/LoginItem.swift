@@ -24,6 +24,9 @@ final class LoginItem: ObservableObject {
 
     var enabled: Bool { status == .enabled }
 
+    // macOS reports notFound for an app it has never registered, so a first-time user starts there.
+    private var off: Bool { status == .notRegistered || status == .notFound }
+
     var diagnostic: String {
         switch status {
         case .enabled: return "enabled"
@@ -37,8 +40,6 @@ final class LoginItem: ObservableObject {
         switch status {
         case .requiresApproval:
             return "Allow Calendar Bridge in System Settings → General → Login Items & Extensions."
-        case .notFound:
-            return "Open Calendar Bridge from Applications, then try again."
         default:
             return failure
         }
@@ -59,7 +60,7 @@ final class LoginItem: ObservableObject {
         failure = nil
         if desired {
             // A disabled item may already be registered and awaiting user approval.
-            guard status == .notRegistered else { return }
+            guard off else { return }
         } else {
             guard status == .enabled || status == .requiresApproval else { return }
         }
@@ -72,11 +73,12 @@ final class LoginItem: ObservableObject {
             // A concurrent System Settings change can also report an error.
             // Re-read the service before deciding what to show.
             refresh()
-            if desired ? enabled : status == .notRegistered { return }
+            if desired ? enabled : off { return }
         }
         refresh()
-        if desired ? !enabled : status != .notRegistered {
-            failure = "macOS couldn’t change Open at Login. Check Login Items in System Settings."
+        if desired ? !enabled : !off {
+            failure = status == .notFound ? "Open Calendar Bridge from Applications, then try again."
+                : "macOS couldn’t change Open at Login. Check Login Items in System Settings."
         }
     }
 
@@ -95,7 +97,7 @@ struct LoginItemControl: View {
             get: { login.enabled },
             set: { value in Task { await login.setEnabled(value) } }
         ))
-        .disabled(login.changing || login.status == .requiresApproval || login.status == .notFound)
+        .disabled(login.changing || login.status == .requiresApproval)
         .help("Start Calendar Bridge automatically when you sign in to this Mac.")
     }
 
