@@ -8,7 +8,8 @@ Syncalo
 4. Choose Allow Full Access when your Mac asks about Calendar. Check for
    Outlook (On My Mac) in Apple Calendar and run Test My Connection.
 
-To start syncing automatically, turn on Open at Login in Syncalo. If macOS needs approval, click Open Login Items.
+To start syncing automatically, turn on Open at Login in Syncalo. If macOS
+needs approval, click Open Login Items.
 Close the window to keep syncing. Quitting the app stops sync.
 
 To protect personal time, open Outlook Availability. Try Choose calendars

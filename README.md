@@ -99,7 +99,7 @@ A Busy block can’t stop an organizer from inviting you anyway. If a work meeti
 
 Use **Account → Disconnect** on the old Mac to remove its blocks. If that Mac is gone, connect the same account on the new one and turn on Outlook Availability. When Outlook still holds Busy blocks from the earlier setup, the sheet offers **Take Over**. The new Mac then updates or removes them with the rest. Blocks created before version 0.8.0 can’t be recognized this way and need to be deleted in Outlook.
 
-Run Syncalo on one Mac at a time. A takeover removes blocks that match nothing in the new Mac’s calendars, even if another Mac still wants them.
+Run Syncalo on one Mac at a time. A Mac still running Calendar Bridge counts too. A takeover removes blocks that match nothing in the new Mac’s calendars, even if another Mac still wants them.
 
 ### More about these blocks
 

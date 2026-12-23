@@ -9,7 +9,13 @@ Install Syncalo
 4. When macOS asks about Calendars, choose Allow Full Access. Open Apple
    Calendar and look for Outlook (On My Mac) in the sidebar.
 
-To start syncing automatically, turn on Open at Login in Syncalo. If macOS needs approval, click Open Login Items.
+Upgrading from Calendar Bridge? Syncalo is its new name. Open Syncalo and
+click Quit It and Continue. Allow Full Access to Calendars again. Your
+account and settings carry over. Then turn on Open at Login again and move
+Calendar Bridge to the Trash.
+
+To start syncing automatically, turn on Open at Login in Syncalo. If macOS
+needs approval, click Open Login Items.
 Close the window to keep syncing. Quitting the app stops sync.
 
 To block personal time at work, open Outlook Availability in the Mac
@@ -38,9 +44,10 @@ Use the same Apple Account with iCloud Calendar enabled on both devices.
 To see each event once on the Mac, open Calendar > View > Show Calendar
 List. Keep Outlook (On My Mac) checked. Uncheck the iCloud calendar
 named by Syncalo and any earlier Outlook (iPhone) calendar on the
-Mac. On iPhone, keep the new iCloud calendar checked if you use Syncalo to see work events. If a Busy block appears beside the named
-meeting, open Calendar > Calendars on your iPhone. Keep the calendar
-with the titles checked, uncheck the Syncalo calendar, and tap Done.
+Mac. On iPhone, keep the new iCloud calendar checked if you use Syncalo
+to see work events. If a Busy block appears beside the named meeting,
+open Calendar > Calendars on your iPhone. Keep the calendar with the
+titles checked, uncheck the Syncalo calendar, and tap Done.
 Return to Syncalo and choose Confirm Mac View and Sync. Syncalo
 waits for this step before it copies work events.
 

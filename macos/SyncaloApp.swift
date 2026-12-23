@@ -1418,10 +1418,10 @@ private struct BusySettingsView: View {
                 }
                 if !changed, let earlier = model.busyStatus?.earlier, earlier > 0 {
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("Outlook has \(earlier) Busy \(earlier == 1 ? "block" : "blocks") from another Mac or an earlier setup. If Syncalo no longer runs there, take over to keep them up to date from this Mac.")
+                        Text("Outlook has \(earlier) Busy \(earlier == 1 ? "block" : "blocks") from another Mac or an earlier setup. If neither Syncalo nor Calendar Bridge still runs there, take over to keep them up to date from this Mac.")
                             .font(.callout)
                         Button("Take Over…") { confirmTakeOver = true }
-                            .confirmationDialog("Has Syncalo stopped running on your other Macs?", isPresented: $confirmTakeOver) {
+                            .confirmationDialog("Have Syncalo and Calendar Bridge stopped running on your other Macs?", isPresented: $confirmTakeOver) {
                                 Button("Take Over Busy Blocks") { Task { await model.takeOverBusyBlocks() } }
                             }
                     }
