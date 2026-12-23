@@ -55,6 +55,9 @@ final class SyncAlerts: NSObject, ObservableObject, UNUserNotificationCenterDele
     private let memoryKey = "reportedOverlaps"
     private let alertKey = "lastStoppedAlert"
 
+    /// Until macOS will show an alert, nothing may be recorded as reported.
+    private var ready: Bool { enabled && !asking && !blocked }
+
     var lastAlert: Date? { UserDefaults.standard.object(forKey: alertKey) as? Date }
 
     func start() {
@@ -89,7 +92,7 @@ final class SyncAlerts: NSObject, ObservableObject, UNUserNotificationCenterDele
     }
 
     func report(_ overlaps: [WorkOverlap]) {
-        guard enabled else { return }
+        guard ready else { return }
         var memory = UserDefaults.standard.data(forKey: memoryKey)
             .flatMap { try? JSONDecoder().decode(OverlapMemory.self, from: $0) } ?? OverlapMemory()
         let before = memory
@@ -106,7 +109,7 @@ final class SyncAlerts: NSObject, ObservableObject, UNUserNotificationCenterDele
     }
 
     func report(_ health: SyncHealth, reason: String) {
-        guard enabled, health.shouldAlert(at: Date()) else { return }
+        guard ready, health.shouldAlert(at: Date()) else { return }
         UserDefaults.standard.set(Date(), forKey: alertKey)
         post(id: "stopped", title: "Calendar sync has stopped", body: reason)
     }
