@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Syncalo: show iCloud events as Busy in work Outlook on Mac</title>
+<meta name="description" content="Syncalo is a Mac app that shows your iCloud, family and Google events as private Busy time in work Outlook. Coworkers see the time, never the details.">
+<link rel="canonical" href="https://syncalo.app/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Syncalo">
+<meta property="og:title" content="Syncalo: show iCloud events as Busy in work Outlook on Mac">
+<meta property="og:description" content="Syncalo is a Mac app that shows your iCloud, family and Google events as private Busy time in work Outlook. Coworkers see the time, never the details.">
+<meta property="og:url" content="https://syncalo.app/">
+<meta property="og:image" content="https://syncalo.app/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="preload" href="/fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "SoftwareApplication",
+   "name": "Syncalo",
+   "url": "https://syncalo.app/",
+   "description": "Mac app that shows iCloud, family and Google calendar events as private Busy time in a Microsoft 365 work Outlook calendar.",
+   "applicationCategory": "BusinessApplication",
+   "operatingSystem": "macOS 14 or later",
+   "softwareVersion": "0.9.0",
+   "downloadUrl": "https://github.com/Mreiffy/syncalo/releases/download/v0.9.0/Syncalo.dmg",
+   "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+   }
+  },
+  {
+   "@type": "FAQPage",
+   "mainEntity": [
+    {
+     "@type": "Question",
+     "name": "How do I show my iCloud calendar as Busy in work Outlook?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Connect your work account in Syncalo, open Outlook Availability and choose your iCloud calendar. Click Preview to see the Busy times first, then click Save. Syncalo keeps them up to date while your Mac is awake and online."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Can coworkers see what my personal events are?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "No. Outlook receives a private event called Busy with the start and end times, plus an ID that lets Syncalo update it later. Titles, guests, notes, locations, links and calendar names are never sent. People who can see your schedule can still tell when you are occupied."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Does it work with shared family calendars?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Yes. Syncalo can use any calendar that appears in Apple Calendar on your Mac, including shared iCloud calendars, Google calendars and subscriptions."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Can I see my work calendar in Apple Calendar too?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Yes. Syncalo adds a calendar called Outlook (On My Mac), so work meetings appear beside your own events. It is view-only unless you turn on the experimental two-way editing."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Does my Mac have to stay on?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Yes. Syncalo runs on your Mac and checks about once a minute while it is awake and online. Busy times already in Outlook stay there while your Mac sleeps."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Will my IT team have to approve it?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Possibly. Your organization decides which apps can reach its Microsoft 365 calendars. If Microsoft asks for approval, Syncalo gives you a short explanation to paste into the request."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Is there a version for Windows or iPhone?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "No, Syncalo is a Mac app. It can also copy your work calendar to a private iCloud calendar, which your iPhone can show."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "What does it cost?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Version 0.9.0 is a free preview, and its code is open source."
+     }
+    }
+   ]
+  }
+ ]
+}
+</script>
+</head>
+<body>
+<header class="wrap top">
+<a class="brand" href="/"><img src="/icon.png" alt="" width="32" height="32">Syncalo</a>
+<nav aria-label="Main"><a href="/#compare">Outlook’s own option</a><a href="/#questions">Questions</a><a href="https://github.com/Mreiffy/syncalo">GitHub</a></nav>
+</header>
+<main>
+<div class="hero">
+<div class="pitch">
+<h1>Keep coworkers from booking over your personal time.</h1>
+<p class="lead">Syncalo is a Mac app that shows your iCloud, family and Google events as private Busy time in work Outlook.</p>
+<a class="button" href="https://github.com/Mreiffy/syncalo/releases/download/v0.9.0/Syncalo.dmg">Download for Mac</a>
+<p class="note">Free preview for macOS 14 or later, on Apple silicon and Intel. You need a Microsoft 365 work or school account.</p>
+</div>
+<figure class="day" aria-label="Example day. Personal events on the left become unnamed Busy times on the right.">
+<div class="halves">
+<div class="hours" aria-hidden="true"><div class="track"><span style="top:calc(0 * var(--m))">8 AM</span><span style="top:calc(120 * var(--m))">10 AM</span><span style="top:calc(240 * var(--m))">12 PM</span><span style="top:calc(360 * var(--m))">2 PM</span><span style="top:calc(480 * var(--m))">4 PM</span><span style="top:calc(600 * var(--m))">6 PM</span><span style="top:calc(720 * var(--m))">8 PM</span></div></div>
+<div class="mine"><h2>Your calendars</h2><div class="track">
+<div class="event family" style="--a:30;--b:90">School run</div>
+<div class="event icloud" style="--a:180;--b:225">Dentist</div>
+<div class="event icloud" style="--a:270;--b:330">Lunch with Sam</div>
+<div class="event free" style="--a:360;--b:405">Webinar, marked Free</div>
+<div class="event family" style="--a:420;--b:465">Pick up Mia</div>
+<div class="event icloud" style="--a:630;--b:750">Choir rehearsal</div>
+</div></div>
+<div class="theirs"><h2>What coworkers see</h2><div class="track" id="busy">
+<div class="event busy" style="--a:30;--b:90">Busy</div>
+<div class="event busy" style="--a:180;--b:225">Busy</div>
+<div class="event busy" style="--a:270;--b:330">Busy</div>
+<div class="event busy" style="--a:420;--b:465">Busy</div>
+<div class="event busy" style="--a:630;--b:750">Busy</div>
+</div></div>
+</div>
+<div class="rules" id="rules" hidden>
+<label><input type="checkbox" id="limit"> Protect only 9 to 5</label>
+<label><input type="checkbox" id="travel"> Add 15 minutes of travel time</label>
+</div>
+<p class="note result" id="result" aria-live="polite">Events you mark Free don’t block anything.</p>
+</figure>
+</div>
+
+<section>
+<div class="wrap split">
+<div class="stack">
+<h2>Outlook gets the time, never the details</h2>
+<p>Syncalo runs on your Mac and talks directly to Microsoft. There is no Syncalo account, and no server in between that holds your calendars.</p>
+<p>You can preview the exact Busy times before anything reaches your work calendar.</p>
+</div>
+<div class="sent">
+<dl class="stack" style="gap:0;margin:0"><dt class="yes">Sent to work Outlook</dt><dd>Start and end times</dd><dd>A private event called Busy</dd><dd>An ID that lets Syncalo update it</dd></dl>
+<dl class="stack" style="gap:0;margin:0"><dt class="no">Never sent to Outlook</dt><dd>Event titles</dd><dd>Guests and notes</dd><dd>Locations and links</dd><dd>Calendar names</dd></dl>
+</div>
+</div>
+</section>
+
+<section id="compare">
+<div class="wrap stack" style="gap:2rem">
+<div class="stack">
+<h2>Doesn’t Outlook already do this?</h2>
+<p>Partly. Outlook on the web can count one personal calendar toward your work availability. If your personal life fits in one Google or Outlook.com calendar, <a href="https://support.microsoft.com/en-us/outlook/show-personal-events-on-your-work-or-school-calendar">start with Microsoft’s own option</a>. It’s included with Outlook and doesn’t need your Mac.</p>
+<p>Syncalo is for the calendars that option leaves out, such as iCloud and shared family calendars.</p>
+</div>
+<div class="scroll"><table class="compare">
+<thead><tr><td></td><th scope="col">Outlook’s own option</th><th scope="col">Syncalo</th></tr></thead>
+<tbody>
+<tr><th scope="row">Calendars it counts</th><td>The primary calendar of one Outlook.com or Google account</td><td>Any calendars in Apple Calendar on your Mac, including iCloud, family and Google</td></tr>
+<tr><th scope="row">What you can choose</th><td>On or off</td><td>Calendars, weekdays and hours, travel time, all-day events and events marked Free</td></tr>
+<tr><th scope="row">Work meetings over personal time</th><td>Not mentioned in Microsoft’s instructions</td><td>A list by name on your Mac, and optional alerts</td></tr>
+<tr><th scope="row">Needs your Mac awake</th><td>No</td><td>Yes, to pick up changes</td></tr>
+</tbody>
+</table></div>
+</div>
+</section>
+
+<section>
+<div class="wrap split">
+<div class="stack">
+<h2>Set it up on your Mac</h2>
+<p><a class="button" href="https://github.com/Mreiffy/syncalo/releases/download/v0.9.0/Syncalo.dmg">Download for Mac</a></p>
+</div>
+<div class="stack">
+<ol>
+<li>Open the download, drag Syncalo to Applications and open it. It’s signed by its developer, Maximilian Reiff, and notarized by Apple.</li>
+<li>Enter your work email and sign in with Microsoft. Your organization may need to approve access first.</li>
+<li>Allow Calendar access, open <strong>Outlook Availability</strong> and choose your calendars. Click <strong>Preview</strong>, then <strong>Save</strong>.</li>
+</ol>
+<p class="note">Want only to see Outlook meetings in Apple Calendar? <a href="/sync-outlook-calendar-apple-calendar-mac/">Compare the free ways to do that</a> first.</p>
+</div>
+</div>
+</section>
+
+<section id="questions">
+<div class="wrap">
+<h2>Questions</h2>
+<div class="faq">
+<div><h3>How do I show my iCloud calendar as Busy in work Outlook?</h3><p>Connect your work account in Syncalo, open Outlook Availability and choose your iCloud calendar. Click Preview to see the Busy times first, then click Save. Syncalo keeps them up to date while your Mac is awake and online.</p></div>
+<div><h3>Can coworkers see what my personal events are?</h3><p>No. Outlook receives a private event called Busy with the start and end times, plus an ID that lets Syncalo update it later. Titles, guests, notes, locations, links and calendar names are never sent. People who can see your schedule can still tell when you are occupied.</p></div>
+<div><h3>Does it work with shared family calendars?</h3><p>Yes. Syncalo can use any calendar that appears in Apple Calendar on your Mac, including shared iCloud calendars, Google calendars and subscriptions.</p></div>
+<div><h3>Can I see my work calendar in Apple Calendar too?</h3><p>Yes. Syncalo adds a calendar called Outlook (On My Mac), so work meetings appear beside your own events. It is view-only unless you turn on the experimental two-way editing.</p></div>
+<div><h3>Does my Mac have to stay on?</h3><p>Yes. Syncalo runs on your Mac and checks about once a minute while it is awake and online. Busy times already in Outlook stay there while your Mac sleeps.</p></div>
+<div><h3>Will my IT team have to approve it?</h3><p>Possibly. Your organization decides which apps can reach its Microsoft 365 calendars. If Microsoft asks for approval, Syncalo gives you a short explanation to paste into the request.</p></div>
+<div><h3>Is there a version for Windows or iPhone?</h3><p>No, Syncalo is a Mac app. It can also copy your work calendar to a private iCloud calendar, which your iPhone can show.</p></div>
+<div><h3>What does it cost?</h3><p>Version 0.9.0 is a free preview, and its code is open source.</p></div>
+</div>
+</div>
+</section>
+</main>
+<footer>
+<div class="wrap">
+<nav aria-label="Footer"><a href="https://github.com/Mreiffy/syncalo/blob/main/PRIVACY.txt">Privacy</a><a href="https://github.com/Mreiffy/syncalo/blob/main/TERMS.txt">Preview terms</a><a href="https://github.com/Mreiffy/syncalo/releases">All versions</a><a href="/sync-outlook-calendar-apple-calendar-mac/">Outlook and Apple Calendar guide</a></nav>
+<p>Syncalo is an independent product. Neither Microsoft nor Apple sponsors or endorses it. Microsoft, Outlook, Apple, macOS and iCloud are trademarks of their respective owners.</p>
+</div>
+</footer>
+<script>
+// Follows the app's own order: add travel time, join what overlaps, then keep only the protected hours.
+const events = [[510, 570], [660, 705], [750, 810], [900, 945], [1110, 1230]];
+const track = document.getElementById("busy"), limit = document.getElementById("limit"), travel = document.getElementById("travel"), result = document.getElementById("result");
+const clock = m => `${(Math.floor(m / 60) + 11) % 12 + 1}:${String(m % 60).padStart(2, "0")}`;
+function draw() {
+  const pad = travel.checked ? 15 : 0, joined = [];
+  for (const [a, b] of events) {
+    const last = joined[joined.length - 1];
+    if (last && a - pad <= last[1]) last[1] = b + pad; else joined.push([a - pad, b + pad]);
+  }
+  const blocks = joined.map(([a, b]) => limit.checked ? [Math.max(a, 540), Math.min(b, 1020)] : [a, b]).filter(([a, b]) => a < b);
+  track.replaceChildren(...blocks.map(([a, b]) => {
+    const block = document.createElement("div");
+    block.className = "event busy" + (b - a < 25 ? " thin" : "");
+    block.style.cssText = `--a:${a - 480};--b:${b - 480}`;
+    block.textContent = "Busy";
+    return block;
+  }));
+  result.textContent = `Coworkers see ${blocks.length} Busy times, starting at ${blocks.map(b => clock(b[0])).join(", ")}.` + (limit.checked ? " The evening stays private." : " Events you mark Free don’t block anything.");
+}
+document.getElementById("rules").hidden = false;
+limit.addEventListener("change", draw);
+travel.addEventListener("change", draw);
+</script>
+</body>
+</html>
