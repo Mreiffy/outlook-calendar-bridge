@@ -396,6 +396,8 @@ private final class BridgeModel: ObservableObject {
                         self.notice = nil
                     }
                 } else { await self.refreshIfDue() }
+                // Permission can change in System Settings at any time.
+                await self.alerts.refresh()
                 self.checkHealth()
                 // Count network time toward the interval, with a pause after slow requests.
                 delay = self.verifyingBusyChanges ? 10 : max(10, 60 - Date().timeIntervalSince(started))
