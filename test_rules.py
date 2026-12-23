@@ -2,6 +2,7 @@ from datetime import datetime
 import argparse
 import json
 from pathlib import Path
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -228,6 +229,16 @@ class MacContract(unittest.TestCase):
         script = (root / "build.sh").read_text()
         for source in root.glob("*.swift"):
             self.assertIn(f"/macos/{source.name}", script)
+
+    def test_every_signature_declares_calendar_access(self):
+        root = Path(bridge.__file__).parent / "macos"
+        granted = plistlib.loads((root / "Syncalo.entitlements").read_bytes())
+        self.assertEqual(granted, {"com.apple.security.personal-information.calendars": True})
+        signed = [line for line in (root / "build.sh").read_text().splitlines()
+                  if "codesign --force" in line and line.endswith('"$bundle"')]
+        self.assertEqual(len(signed), 2)
+        for line in signed:
+            self.assertIn('--entitlements "$entitlements"', line)
 
 
 class Renaming(unittest.TestCase):
