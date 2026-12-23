@@ -9,7 +9,6 @@ struct AvailabilityCheck {
         let midnight = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: 2_000_000_000))
         event.startDate = midnight
         event.endDate = Calendar.current.date(byAdding: .day, value: 2, to: midnight)!
-        event.availability = .busy
         for mode in [BusyMode.all, .selected] {
             let ids = mode == .selected ? ["sample"] : []
             var selection = BusySelection(mode: mode, calendars: ids)
@@ -19,11 +18,7 @@ struct AvailabilityCheck {
             // Same two midnights, different Apple flag. Duration must not decide.
             event.isAllDay = false
             precondition(selection.includes(event))
-            // Free decides for timed events only. Apple marks most all-day entries Free.
-            event.availability = .free
-            precondition(!selection.includes(event))
             selection.includeFree = true
-            precondition(selection.includes(event))
             precondition(selection.saveArguments(owner: "owner") == args + ["--include-free"] + calendars)
             selection.includeFree = false
             event.isAllDay = true
@@ -37,8 +32,23 @@ struct AvailabilityCheck {
             event.url = URL(string: "x-outlook-calendar-bridge://event/sample")
             precondition(!selection.includes(event))
             event.url = nil
-            event.availability = .busy
         }
+        // Free decides for timed events only. Apple marks most all-day entries Free.
+        for allDay in [false, true] {
+            for free in [false, true] {
+                let choice = BusySelection(mode: .all, includeAllDay: allDay, includeFree: free)
+                for availability in [EKEventAvailability.notSupported, .busy, .free, .tentative, .unavailable] {
+                    precondition(choice.includes(allDay: true, availability: availability, response: nil) == allDay)
+                    precondition(choice.includes(allDay: false, availability: availability, response: .accepted)
+                                 == (free || availability != .free))
+                    // A declined invitation never blocks time, whatever the other rules say.
+                    precondition(!choice.includes(allDay: false, availability: availability, response: .declined))
+                    precondition(!choice.includes(allDay: true, availability: availability, response: .declined))
+                }
+            }
+        }
+        event.availability = .free
+        print("EventKit reports availability \(event.availability.rawValue) for a Free event without a calendar.")
         var rules = BusySelection(mode: .all, includeFree: true, hours: ProtectedHours(), before: 15, after: 30)
         precondition(rules.saveArguments(owner: "owner") == ["set-busy-sources", "--owner", "owner", "--mode", "all", "--include-free",
                                                              "--hours", "1,2,3,4,5@540-1080", "--before", "15", "--after", "30"])

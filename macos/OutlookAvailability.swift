@@ -51,10 +51,15 @@ struct BusySelection: Codable, Equatable {
         guard mode != .off, event.status != .canceled,
               event.url?.scheme != "x-outlook-calendar-bridge" else { return false }
         let me = event.attendees?.first(where: { $0.isCurrentUser })
-        if me?.participantStatus == .declined { return false }
+        return includes(allDay: event.isAllDay, availability: event.availability, response: me?.participantStatus)
+    }
+
+    func includes(allDay: Bool, availability: EKEventAvailability, response: EKParticipantStatus?) -> Bool {
+        if response == .declined { return false }
         // Apple often marks all-day entries Free, so they follow their own switch.
-        if event.isAllDay { return includeAllDay }
-        return includeFree || event.availability != .free
+        if allDay { return includeAllDay }
+        // Some calendars cannot record Free. Their events count as occupied.
+        return includeFree || availability != .free
     }
 
     func saveArguments(owner: String) -> [String] {
