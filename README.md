@@ -11,7 +11,7 @@ It runs on your Mac and connects directly to Microsoft. There is no Syncalo acco
 
 **[Download Syncalo 0.9.0 for Mac (.dmg)](https://github.com/Mreiffy/syncalo/releases/download/v0.9.0/Syncalo.dmg)** · Free preview · macOS 14 or later · Apple silicon and Intel
 
-The app is free and open source. You'll need a work or school Microsoft 365 account. Your organization may require approval. Apple has not notarized this preview, so macOS may ask you to confirm before opening it. [Release notes and checksum](https://github.com/Mreiffy/syncalo/releases/tag/v0.9.0) · [Privacy](PRIVACY.txt) · [Preview terms](TERMS.txt)
+The app is free and open source. You'll need a work or school Microsoft 365 account. Your organization may require approval. The download is signed by its developer, Maximilian Reiff, and notarized by Apple. [Release notes and checksum](https://github.com/Mreiffy/syncalo/releases/tag/v0.9.0) · [Privacy](PRIVACY.txt) · [Preview terms](TERMS.txt)
 
 To see the same Outlook events on your phone, [connect Apple Calendar on iPhone](#connect-apple-calendar-on-iphone).
 
@@ -38,8 +38,6 @@ Choose **Test My Connection** to check your calendar.
 1. Open the download and drag **Syncalo** onto **Applications** in the same window. Open the app from Applications. The disk image includes a **Start Here** guide.
 2. Enter your primary work email and click **Connect Outlook**. Sign in with that same account in your browser. The app downloads the required components on first connection. Microsoft calls the sign-in app **Microsoft Graph Command Line Tools** and lists **Microsoft Corporation** as the publisher.
 3. When macOS asks about Calendars, choose **Allow Full Access** so Syncalo can update its own local calendar. When **View-only sync is on** appears, click **Open Apple Calendar**. Look for **Outlook (On My Mac)** in the sidebar. Choose **View → Show Calendar List** if the sidebar is hidden.
-
-**If macOS cannot verify the developer**, the community preview uses an ad hoc signature and has no Apple notarization. After trying to open it from Applications, choose **System Settings → Privacy & Security → Open Anyway** if you trust the download. Your IT team may manage this setting on a work Mac. [Apple’s opening instructions](https://support.apple.com/en-us/102445)
 
 **If Microsoft shows Approval required**, expand **Microsoft asking for admin approval?** in Syncalo. Click **Copy justification**, paste it in Microsoft’s form and select **Request approval**. When Microsoft reports that admin approval is required, Syncalo opens the instructions and remembers the work email and requested permission on this Mac. After your administrator approves access, return to Syncalo and use the button named in the instructions. Viewing and two-way editing have separate permissions.
 
@@ -196,7 +194,7 @@ BRIDGE_ARCH=universal2 BUILD_PYTHON="$PWD/.venv/bin/python" ./macos/build.sh
 BUILD_PYTHON="$PWD/.venv/bin/python" ./macos/test.sh
 ```
 
-The build creates an app and disk image in `dist/` and checks that the bundled runtime supports the minimum macOS version. The default `community` build matches the download above. The test script skips the PowerShell fixtures unless Syncalo's Microsoft tools are installed or you set `BRIDGE_PWSH` and `BRIDGE_GRAPH_MODULE` to their paths.
+The build creates an app and disk image in `dist/` and checks that the bundled runtime supports the minimum macOS version. The download above is the default `community` build, signed and notarized. A copy you build yourself has an ad hoc signature, so macOS may ask you to allow it in **System Settings → Privacy & Security**. The test script skips the PowerShell fixtures unless Syncalo's Microsoft tools are installed or you set `BRIDGE_PWSH` and `BRIDGE_GRAPH_MODULE` to their paths.
 
 Developers testing a separate Microsoft Entra registration can use `BRIDGE_EDITION=registered` and set `BRIDGE_CLIENT_ID` to the public application ID. Configure an iOS/macOS public client for work or school accounts with bundle ID `app.syncalo.mac` and redirect URI `msauth.app.syncalo.mac://auth`. It uses delegated calendar permissions and `offline_access` for refresh. Never embed a client secret. This optional sign-in path needs testing with your own registration.
 
