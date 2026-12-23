@@ -1,9 +1,10 @@
-# Syncalo
+# Syncalo: show personal time as Busy in work Outlook, from your Mac
 
-Keep coworkers from booking over your personal time. Syncalo turns events from any calendar in Apple Calendar, including iCloud and Google, into private Busy time on your Microsoft 365 work calendar. It also shows your work calendar in Apple Calendar.
+Syncalo is a Mac app that shows your iCloud, family and Google calendar events as private Busy time in your Microsoft 365 work calendar. Coworkers see when you’re busy, never why. It also shows your work Outlook calendar in Apple Calendar.
 
 It runs on your Mac and connects directly to Microsoft. There is no Syncalo account and no server in between that holds your calendars.
 
+- **Use any calendar in Apple Calendar.** That includes iCloud, shared family calendars, Google and subscriptions.
 - **Choose what counts.** Pick calendars, limit blocking to working hours, and add travel time around appointments.
 - **Preview first.** See the exact Busy times before anything reaches your work calendar.
 - **Hear about problems.** Get an alert when a work meeting lands on personal time, or when sync stops.
@@ -13,6 +14,12 @@ It runs on your Mac and connects directly to Microsoft. There is no Syncalo acco
 The app is free and open source. You'll need a work or school Microsoft 365 account. Your organization may require approval. Apple has not notarized this preview, so macOS may ask you to confirm before opening it. [Release notes and checksum](https://github.com/Mreiffy/syncalo/releases/tag/v0.9.0) · [Privacy](PRIVACY.txt) · [Preview terms](TERMS.txt)
 
 To see the same Outlook events on your phone, [connect Apple Calendar on iPhone](#connect-apple-calendar-on-iphone).
+
+## Does Outlook already do this?
+
+Partly. [Outlook on the web can count one Outlook.com or Google account](https://support.microsoft.com/en-us/outlook/show-personal-events-on-your-work-or-school-calendar) toward your work availability, using only that account’s primary calendar. If that covers your personal life, start there. It doesn’t need your Mac.
+
+Use Syncalo for iCloud calendars, shared family calendars or several calendars at once, or to choose hours, travel time and which events count.
 
 ## Upgrade from Calendar Bridge
 
