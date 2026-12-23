@@ -8,11 +8,9 @@ It runs on your Mac and connects directly to Microsoft. There is no bridge accou
 - **Preview first.** See the exact Busy times before anything reaches your work calendar.
 - **Hear about problems.** Get an alert when a work meeting lands on personal time, or when sync stops.
 
-**[Download Calendar Bridge 0.7.1 for Mac (.dmg)](https://github.com/Mreiffy/outlook-calendar-bridge/releases/download/v0.7.1/Calendar-Bridge.dmg)** · Free preview · macOS 14 or later · Apple silicon and Intel
+**[Download Calendar Bridge 0.8.0 for Mac (.dmg)](https://github.com/Mreiffy/outlook-calendar-bridge/releases/download/v0.8.0/Calendar-Bridge.dmg)** · Free preview · macOS 14 or later · Apple silicon and Intel
 
-This page describes version 0.8.0. Until it is released, the download above is version 0.7.1.
-
-The app is free and open source. You'll need a work or school Microsoft 365 account. Your organization may require approval. Apple has not notarized this preview, so macOS may ask you to confirm before opening it. [Release notes and checksum](https://github.com/Mreiffy/outlook-calendar-bridge/releases/tag/v0.7.1) · [Privacy](PRIVACY.txt) · [Preview terms](TERMS.txt)
+The app is free and open source. You'll need a work or school Microsoft 365 account. Your organization may require approval. Apple has not notarized this preview, so macOS may ask you to confirm before opening it. [Release notes and checksum](https://github.com/Mreiffy/outlook-calendar-bridge/releases/tag/v0.8.0) · [Privacy](PRIVACY.txt) · [Preview terms](TERMS.txt)
 
 To see the same Outlook events on your phone, [connect Apple Calendar on iPhone](#connect-apple-calendar-on-iphone).
 
